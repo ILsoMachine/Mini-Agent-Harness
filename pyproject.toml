@@ -20,4 +20,4 @@ miniagent = "miniagent.cli:main"
 packages = ["miniagent"]
 
 [tool.setuptools.package-data]
-miniagent = ["instructions.md"]
+miniagent = ["instructions.md", "skill_assets/calibration.wav", "skill_assets/clip-reference.mp4", "skill_assets/interface-reference.png"]

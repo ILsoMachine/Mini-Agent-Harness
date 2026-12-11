@@ -1,5 +1,7 @@
 # 使用指南
 
+全局与项目 Skill 的安装、管理和多模态调用见 [Skill 库](skills.md)。
+
 [文档索引](README.md) · [仓库首页](../README.md) · [Agent 开发入口](../AGENTS.md)
 
 ## 启动与模型

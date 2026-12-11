@@ -59,7 +59,7 @@ class ReleaseBuildTests(unittest.TestCase):
             (source / relative).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(release.ROOT / relative, source / relative)
         for relative in (".deepseek_api_key", ".git/config", "tests/leak.py", ".venv/leak.py",
-                         "miniagent/private.json", "miniagent/__pycache__/leak.pyc"):
+                         "miniagent/private.json", "miniagent/__pycache__/leak.pyc", "miniagent/skill_assets/leak.txt"):
             target = source / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(b"DO_NOT_DISTRIBUTE")
@@ -78,7 +78,9 @@ class ReleaseBuildTests(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
             names = archive.getnames()
             for name in ("agent.py", "miniagent/instructions.md", "miniagent/_installer.py", "prompt_toolkit/__init__.py",
-                         "wcwidth/__init__.py", "wcwidth-0.9.1.dist-info/licenses/LICENSE"):
+                         "wcwidth/__init__.py", "wcwidth-0.9.1.dist-info/licenses/LICENSE",
+                         "miniagent/skill_assets/calibration.wav", "miniagent/skill_assets/clip-reference.mp4",
+                         "miniagent/skill_assets/interface-reference.png"):
                 self.assertIn(prefix + name, names)
             for info in archive.getmembers():
                 self.assertTrue(info.isfile())

@@ -143,6 +143,8 @@ def _wheel_files(data, name, version):
 def _source_files():
     paths = [ROOT / "agent.py", ROOT / "miniagent" / "instructions.md", ROOT / "scripts" / "install.py"]
     paths.extend(sorted((ROOT / "miniagent").glob("*.py")))
+    assets = ROOT / "miniagent" / "skill_assets"
+    paths.extend(assets / name for name in ("calibration.wav", "clip-reference.mp4", "interface-reference.png"))
     files = {}
     for path in paths:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_FILE:

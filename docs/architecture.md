@@ -2,7 +2,7 @@
 
 [文档索引](README.md) · [仓库首页](../README.md) · [Agent 开发入口](../AGENTS.md)
 
-MiniAgent 面向日常编程，优先保证执行可靠性、响应速度和维护成本。当前使用同步的模型/工具调度循环，命令由进程管理器独立运行并可自动让出控制。核心不依赖 SDK、数据库或服务进程。Python 3.10+；终端使用一个直接依赖 `prompt-toolkit`，普通输出仍可使用 `--plain`。
+MiniAgent 面向日常编程，优先保证执行可靠性、响应速度和维护成本。当前使用同步的模型/工具调度循环，命令由进程管理器独立运行并可自动让出控制。Skill 目录使用标准库 SQLite。Python 3.10+，终端使用 `prompt-toolkit`，普通输出可使用 `--plain`。
 
 仓库根目录放项目说明、安装配置、`tests/` 和 `docs/`；`miniagent/` 是同一个项目的 Python 源码包，支持 `python -m miniagent` 以及安装后的 `miniagent` 命令。实际被操作的项目由 `-C` 指定，它的 `AGENTS.md` 和 `.miniagent/sessions/` 都属于该目标目录，与程序安装位置无关。
 
@@ -19,6 +19,7 @@ MiniAgent 面向日常编程，优先保证执行可靠性、响应速度和维�
 | `miniagent/settings.py` | API 来源选择、OpenAI 兼容 API 地址和密钥保存选择 |
 | `miniagent/api.py` | 标准库 HTTP、SSE 组装、重试和协议完整性 |
 | `miniagent/context.py`、`instructions.md` | 运行环境和项目指令 |
+| `miniagent/skills.py`、`skill_cli.py`、`skill_turn.py`、`skill_media.py` | Skill 管理、SQLite 持久化、匹配和附件 |
 | `miniagent/core.py` | 多轮执行、完成门槛、只读并行调度、上下文压缩 |
 | `miniagent/messages.py`、`budget.py` | 消息阶段与展示、256k 预算和结果分页 |
 | `miniagent/sessions.py` | JSONL 增量日志、原子 JSON 检查点、会话列表与恢复 |
@@ -62,6 +63,8 @@ MiniAgent 面向日常编程，优先保证执行可靠性、响应速度和维�
 交互回合累计等待命令或轮询 30 秒后，若必需任务仍在运行，界面提示继续等待。主循环通过进程完成通知唤醒，收集终态、保存工具结果，再请求模型。收到补充输入时可提前唤醒，原进程继续运行。非交互任务和明确等待终态的轮询使用命令超时兜底。搜索和目录扫描检查与 UI、进程管理器共享的取消事件。工具失败通过统一 `error_code`、`retryable`、`next_action` 返回。
 
 ## 会话与恢复
+
+Skill 正文和文本附件作为对应用户消息的上下文保存。二进制附件以 SHA-256 为名，独立保存在会话旁。Agent 在组装本轮模型请求时读取并校验这些文件，再生成兼容端点的多模态内容项。续跑保持本轮资源引用，历史轮次按文本上下文发送。[Skill 库](skills.md)
 
 文件位于工作目录的 `.miniagent/sessions/`：`<ID>.json` 是完整检查点，`<ID>.jsonl` 是其后的增量消息及状态。首次保存建立检查点，后续每条消息追加并 flush/fsync；每 32 次追加或显式保存、结束、压缩时，以同目录临时文件、flush/fsync、`os.replace` 更新完整检查点。恢复时合并两者，不能只查看旧检查点来判断最新状态。检查点序号避免“快照已替换、旧日志未清理”造成重复；只忽略崩溃留下的末尾未完成行，完整损坏行或序号断裂报错。兼容旧 JSON 会话。首次写入或可写恢复前，进程按会话 ID 取得独占写锁，持续到退出或切换会话。第二个写入者恢复同一 ID 会收到占用提示。
 

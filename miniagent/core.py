@@ -11,6 +11,7 @@ from .tool_errors import tool_failure
 from .messages import (PHASE_CONFIRMED_NOTICE, PHASE_UNCONFIRMED_NOTICE, MessageDisplay, classify,
                        unapplied_marker)
 from .budget import CONTEXT_TOKENS, estimate_tokens, model_observation, preview_result
+from .skill_media import Asset, FORMATS, MAX_ASSETS, check_asset_budget, media_part
 
 
 PHASE_REMINDER = (
@@ -82,6 +83,9 @@ class Agent:
         for index, item in enumerate(messages):
             if item["role"] != "tool":
                 names = {call["id"]: call["function"]["name"] for call in item.get("tool_calls", ())}
+                if item["role"] == "user" and item.get("skill_context"):
+                    item = dict(item)
+                    item["content"] += "\n\n" + item.pop("skill_context")
                 yield item
             else:
                 name = names.get(item["tool_call_id"])
@@ -322,7 +326,7 @@ class Agent:
         finally:
             dispatch.close()
 
-    def run(self, prompt=None, *, interactive=None):
+    def run(self, prompt=None, *, interactive=None, skill_context="", media=()):
         if prompt is None and not self.can_continue:
             raise ValueError("当前会话没有可继续的任务。")
         started = time.monotonic()
@@ -332,7 +336,7 @@ class Agent:
             manager.wait_for_tasks = not interactive
             manager.followup_pending = self.ui.has_pending_inputs if interactive or self.ui.editor else None
         try:
-            return self._run(prompt, managed_wait=manager is not None)
+            return self._run(prompt, managed_wait=manager is not None, skill_context=skill_context, media=media)
         finally:
             if manager is not None:
                 manager.turn_wait_ms = None
@@ -352,8 +356,52 @@ class Agent:
             self.session.append({'role': 'user', 'content': prompt})
         return bool(pending)
 
-    def _run(self, prompt, *, managed_wait=False):
+    def _check_media_provider(self):
+        if self.client.config.provider != "openai":
+            raise ValueError("图片、音频和视频需要支持对应模态的 OpenAI 兼容模型。请切换来源后重试。")
+
+    def _wire_messages(self, messages):
+        start = self.session.data["active_turn"].get("start", 0)
+        original = next((entry for entry in self.session.messages[start:] if entry["role"] == "user"
+                         and (entry.get("skill_media") or not entry["content"].startswith("MiniAgent runtime: "))), {})
+        references = original.get("skill_media")
+        result = []
+        inserted = False
+        for message in messages:
+            if "skill_media" in message:
+                message = dict(message)
+                if message.pop("skill_media") is references and references:
+                    message["content"] = self._media_content(message["content"], references)
+                    inserted = True
+            result.append(message)
+        if references and not inserted:
+            # A resumed, paused turn may start before the current context window.
+            original = next(self._model_history([original]))
+            result.append({"role": "user", "content": self._media_content(original["content"], references)})
+        return result, bool(references)
+
+    def _media_content(self, text, references):
+        self._check_media_provider()
+        if not isinstance(references, list) or len(references) > MAX_ASSETS:
+            raise ValueError("无效的会话附件记录。")
+        assets = []
+        for item in references:
+            if (not isinstance(item, dict) or not isinstance(item.get("label"), str)
+                    or item.get("mime") not in FORMATS.values() or item["mime"].startswith("text/")):
+                raise ValueError("无效的会话附件记录。")
+            assets.append(Asset(item["label"], item["mime"], self.session.load_media(item.get("digest"))))
+            check_asset_budget(assets)
+        parts = [{"type": "text", "text": text}]
+        for asset in assets:
+            parts.extend([{"type": "text", "text": asset.name}, media_part(asset.mime, asset.data)])
+        return parts
+
+    def _run(self, prompt, *, managed_wait=False, skill_context="", media=()):
         self.ui.check_cancelled()
+        if media:
+            self._check_media_provider()
+            references = [{"label": label, "mime": asset.mime, "digest": self.session.store_media(asset.data)}
+                          for label, asset in media]
         if hasattr(self.tools, "bind_session"):
             self.tools.bind_session(self.session)
         self._wait_notice = False
@@ -362,7 +410,12 @@ class Agent:
             self.session.data['status'] = 'running'
         if prompt is not None:
             self.ui.user(prompt)
-            self.session.append({"role": "user", "content": prompt})
+            message = {"role": "user", "content": prompt}
+            if skill_context:
+                message["skill_context"] = skill_context
+            if media:
+                message["skill_media"] = references
+            self.session.append(message)
         phase_repair_text = None
         commentary_rounds = 0
         native_phases = getattr(self.client.config, "uses_responses", False)
@@ -399,12 +452,19 @@ class Agent:
                 display = MessageDisplay(self.ui.stream, stream_final=not pending_jobs)
                 # A standalone repair may return the same text with a phase.
                 # Wait for the whole reply before deciding whether to display it.
-                response = self.client.complete(
-                    self.request_messages(), self.tools.schemas,
-                    on_text=display.feed if repair_text is None and not native_phases else None,
-                    on_tool=self.ui.tool_stream if repair_text is None else None,
-                    **({"phase_diagnostics": True} if self.phase_diagnostics else {}),
-                )
+                wire, has_media = self._wire_messages(self.request_messages())
+                try:
+                    response = self.client.complete(
+                        wire, self.tools.schemas,
+                        on_text=display.feed if repair_text is None and not native_phases else None,
+                        on_tool=self.ui.tool_stream if repair_text is None else None,
+                        **({"phase_diagnostics": True} if self.phase_diagnostics else {}),
+                    )
+                except APIError as error:
+                    if has_media and error.status in (400, 413, 415, 422):
+                        raise APIError("模型端点拒绝了含附件的请求。请检查模型支持的输入模态、格式和大小。",
+                                       status=error.status, request_id=error.request_id) from None
+                    raise
                 self.ui.check_cancelled()
                 choice = response["choices"][0]
                 if choice.get("finish_reason") not in ("stop", "tool_calls"):

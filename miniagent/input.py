@@ -32,6 +32,8 @@ COMMANDS = (
     Command("status", "查看模型、权限和会话状态"),
     Command("model", "查看或切换模型", "[名称]"),
     Command("permissions", "查看或切换操作权限", "[ask|trust|read-only|rules|reset]", ("ask", "trust", "read-only", "rules", "reset"), ("approval",)),
+    Command("skills", "管理 Skill 库或选择下一条任务的 Skill", "[操作]", ("list", "show", "use", "import", "create", "edit", "delete", "attach", "detach", "help")),
+    Command("attach", "查看或给下一条任务添加附件", "[FILE|clear]", ("clear",)),
     Command("stats", "查看会话工具用量和失败次数", "[工具名]"),
     Command("continue", "恢复等待结果、中断或达到轮次上限的任务"),
     Command("cancel", "停止指定的后台任务", "JOB_ID"),

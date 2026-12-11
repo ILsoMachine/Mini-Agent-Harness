@@ -1,5 +1,6 @@
 """Append-only observations with atomic checkpoints and no execution replay."""
 
+import hashlib
 import json
 import os
 import re
@@ -11,6 +12,7 @@ from pathlib import Path
 
 from .locks import LockBusyError, acquire_lock
 from .security import Redactor
+from .skill_media import MAX_MEDIA_BYTES
 from .tool_errors import tool_failure
 
 
@@ -130,6 +132,7 @@ class Session:
         self._pending_appends = 0
         self._writer = None
         self._closed = False
+        self._memory_media = {}
         self.data = {
             "version": 1, "id": datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8],
             "workspace": str(self.workspace), "provider": provider, "model": model,
@@ -153,6 +156,48 @@ class Session:
     @property
     def path(self):
         return self.directory / (self.data["id"] + ".json")
+
+    def _media_path(self, digest):
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("Invalid session attachment reference")
+        directory = self.directory / (self.data['id'] + '.media')
+        path = directory / digest
+        if directory.is_symlink() or path.is_symlink():
+            raise ValueError("Session attachments cannot use symlinks")
+        return path
+
+    def store_media(self, data):
+        digest = hashlib.sha256(data).hexdigest()
+        if not self.enabled:
+            self._memory_media[digest] = data
+            return digest
+        self._ensure_writer()
+        path = self._media_path(digest)
+        if path.exists():
+            return digest
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, temporary = tempfile.mkstemp(prefix=".media-", dir=path.parent)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        return digest
+
+    def load_media(self, digest):
+        if isinstance(digest, str) and digest in self._memory_media:
+            return self._memory_media[digest]
+        try:
+            with self._media_path(digest).open("rb") as stream:
+                data = stream.read(MAX_MEDIA_BYTES + 1)
+        except FileNotFoundError as error:
+            raise ValueError("缺少会话附件。请重新附加文件并发起任务。") from error
+        if len(data) > MAX_MEDIA_BYTES or hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("会话附件内容已变化。请重新附加文件并发起任务。")
+        return data
 
     def close(self):
         self._closed = True
@@ -284,6 +329,8 @@ class Session:
                 self.data, self._writer = previous_data, previous_writer
                 raise
             pending.pop_all()  # Transfer the new handle to the live session.
+        if previous_data['id'] != identifier:
+            self._memory_media.clear()
         if previous_writer is not None and writer is not previous_writer:
             previous_writer.close()
         return self

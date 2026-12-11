@@ -1,5 +1,7 @@
 # 终端交互
 
+`/skills` 查询、管理或选择 Skill，`/attach` 管理下一条任务的本地附件。参见 [Skill 库](skills.md)。
+
 [文档索引](README.md) · [仓库首页](../README.md) · [Agent 开发入口](../AGENTS.md)
 
 安装后运行 `miniagent`，或在项目目录运行 `python agent.py`。增强终端使用 `prompt-toolkit`，它已列为默认依赖：

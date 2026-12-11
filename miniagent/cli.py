@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import sqlite3
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -18,6 +19,9 @@ from .budget import CONTEXT_TOKENS
 from .processes import ProcessManager
 from .security import Redactor
 from .sessions import Session
+from .skill_cli import manage, skill_parser, split_command, standalone_main
+from .skill_turn import prepare_task
+from .skills import SkillLibrary
 from .tools import ToolRegistry
 from .ui import HELP, Terminal
 
@@ -33,6 +37,9 @@ def parser():
     result = argparse.ArgumentParser(description="MiniAgent: lightweight terminal coding assistant")
     result.add_argument("task", nargs="?", help="Run one task and exit")
     result.add_argument("-p", "--prompt", help="Run one task and exit (alternative to positional task)")
+    result.add_argument("--skill", help="Select a Skill by name, optionally prefixed with global: or workspace:")
+    result.add_argument("--attach", action="append", default=[], metavar="FILE", help="Attach a file to the task (repeatable)")
+    result.add_argument("--no-auto-skills", action="store_true", help="Disable automatic Skill matching")
     result.add_argument("-C", "--workspace", type=Path, default=Path.cwd())
     result.add_argument("--provider", choices=["deepseek", "openai"])
     result.add_argument("--model", help="Override the provider's model")
@@ -62,6 +69,8 @@ def main(argv=None):
             if hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", errors="replace")
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["skills"]:
+        return standalone_main(arguments[1:], print, lambda message: print(message, file=sys.stderr))
     if arguments and arguments[0] in {"login", "logout", "login-status"}:
         parser().error("ChatGPT login has been removed; use --provider openai --base-url URL and configure an API key")
     argparser = parser()
@@ -75,6 +84,8 @@ def main(argv=None):
     workspace = args.workspace.resolve()
     if not workspace.is_dir():
         argparser.error("workspace must be an existing directory")
+    library = SkillLibrary(workspace)
+    next_skill, next_attachments = args.skill, args.attach.copy()
     processes = None
     session = None
     ui = Terminal(Redactor(), approval="read-only" if args.read_only else "ask" if args.ask else "trust", plain=args.plain)
@@ -179,8 +190,14 @@ def main(argv=None):
                 ui.error(str(error))
 
         task = args.prompt or args.task
+
+        def prepare(prompt):
+            return prepare_task(library, prompt, next_skill, next_attachments,
+                                auto=not args.no_auto_skills, notice=ui.notice)
+
         if task:
-            return 0 if ui.run_action(lambda: agent.run(task, interactive=False), client=client,
+            prompt, context, media = prepare(task)
+            return 0 if ui.run_action(lambda: agent.run(prompt, interactive=False, skill_context=context, media=media), client=client,
                                       processes=processes, allow_input=True) else 1
         while True:
             try:
@@ -199,6 +216,43 @@ def main(argv=None):
                     if command in {"/exit", "/quit"}:
                         session.save()
                         break
+                    if command == "/skills":
+                        words = split_command(argument)
+                        if words[:1] == ["use"]:
+                            if len(words) > 2:
+                                raise ValueError("用法：/skills use [NAME]（只对下一条任务生效）")
+                            name = words[1] if len(words) == 2 else ui.choose("为下一条任务选择 Skill", [
+                                (f"{scope}:{name}", f"{scope}:{name}  {description}")
+                                for name, description, _, scope in library.list()
+                            ])
+                            if not name:
+                                continue
+                            skill = library.get(name)
+                            next_skill = f"{skill.scope}:{skill.name}"
+                            ui.notice(f"下一条任务使用 {next_skill}")
+                        elif not words or words == ["help"]:
+                            if not words:
+                                manage(library, skill_parser().parse_args([]), ui.print)
+                            ui.notice("/skills use [NAME] 选择；/skills show NAME 查看；/skills import PATH 导入。"
+                                      "其他操作：create、edit、delete、attach、detach，可加 --scope global。")
+                        else:
+                            manage(library, skill_parser().parse_args(words), ui.print,
+                                   read_only=ui.approval == "read-only",
+                                   confirm=lambda target: ui.ask(f"删除 {target}？输入 yes 确认") == "yes")
+                        continue
+                    if command == "/attach":
+                        if argument == "clear":
+                            next_attachments.clear()
+                            ui.notice("已清空下一条任务的附件。")
+                        elif not argument:
+                            ui.print("\n".join(next_attachments) or "下一条任务没有附件。用法：/attach FILE")
+                        else:
+                            words = split_command(argument)
+                            if len(words) != 1:
+                                raise ValueError("用法：/attach FILE（路径含空格时使用引号）")
+                            next_attachments.append(words[0])
+                            ui.notice("已加入下一条任务的附件。")
+                        continue
                     if command == "/continue":
                         if argument:
                             raise ValueError("用法：/continue（不接受参数）")
@@ -226,6 +280,8 @@ def main(argv=None):
                         session.close()
                         session = Session(workspace, config.provider, config.model, save=not args.no_save, redact=redact)
                         agent.session, agent.tools = session, registry
+                        next_skill = None
+                        next_attachments.clear()
                         ui.clear_history(clear_screen=command == "/clear")
                         ui.notice("已新建会话，旧会话可通过 /resume 恢复。" if session.enabled else "已新建内存会话。")
                     elif command == "/sessions":
@@ -247,6 +303,8 @@ def main(argv=None):
                         registry = ToolRegistry(workspace, processes, ui.approve, redact, lambda: ui.approval)
                         ui.approval_rules.clear()
                         agent.session, agent.tools = session, registry
+                        next_skill = None
+                        next_attachments.clear()
                         ui.restore(session.messages)
                         ui.notice(f"已恢复 {session.data['id']}；等待新指令，不自动执行历史操作。")
                     elif command == "/save":
@@ -299,6 +357,8 @@ def main(argv=None):
                                 session.close()
                                 session = Session(workspace, config.provider, config.model, save=not args.no_save, redact=redact)
                                 agent.client, agent.session, agent.tools = client, session, registry
+                                next_skill = None
+                                next_attachments.clear()
                                 update_header()
                                 registry.bind_session(session)
                                 known_models[:] = default_models(config)
@@ -345,7 +405,12 @@ def main(argv=None):
                         ui.error("未知命令或参数；输入 /help 查看帮助。")
                     continue
                 connect()
-                ui.run_action(lambda: agent.run(prompt, interactive=ui.tty), client=client,
+                prompt, context, media = prepare(prompt)
+                if media and config.provider != "openai":
+                    raise ValueError("图片、音频和视频需要支持对应模态的 OpenAI 兼容模型。请切换来源后重试。")
+                next_skill = None
+                next_attachments.clear()
+                ui.run_action(lambda: agent.run(prompt, interactive=ui.tty, skill_context=context, media=media), client=client,
                               processes=processes, allow_input=True)
             except KeyboardInterrupt:
                 ui.end_stream()
@@ -356,14 +421,14 @@ def main(argv=None):
                 session.save()
                 ui.print()
                 break
-            except (APIError, ValueError, OSError) as error:
+            except (APIError, ValueError, OSError, sqlite3.Error) as error:
                 ui.error(str(error))
         return 0
     except KeyboardInterrupt:
         ui.end_stream()
         ui.notice("已中断。")
         return 130
-    except (APIError, ValueError, OSError, EOFError) as error:
+    except (APIError, ValueError, OSError, EOFError, sqlite3.Error) as error:
         ui.error(str(error))
         return 1
     finally:
