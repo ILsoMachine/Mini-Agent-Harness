@@ -29,6 +29,19 @@ Web 和 CLI 可以独立启动，使用同一个工作区及系统账户时共�
 
 页面管理 Skill 定义和素材。实际调用 Skill、附加本轮任务输入，以及发送模型请求，使用 [MiniAgent CLI](skills.md#对话中使用)。
 
+## 从仓库运行 Web 验收
+
+1. 在仓库根目录执行下面两条命令，从浏览器打开 [本地管理页](http://127.0.0.1:8766)。这套管理流程无需模型凭据。
+
+   ```text
+   python -m pip install -r apps/skill_web/requirements.txt
+   python -m apps.skill_web -C .
+   ```
+
+2. 筛选「全局」，检查新库是否显示 10 项。搜索 `voiceover-review`，播放 WAV，再展开同一 Skill 的 TXT 脚本。
+3. 新建工作区 Skill `web-acceptance-demo`，填写描述、匹配短语和 Markdown 指令。添加仓库里的 `miniagent/skill_assets/slide-reference.png`，确认浏览器能预览，再编辑描述并刷新页面确认保存。
+4. 在仓库根目录另开终端，执行 `python -m miniagent skills show workspace:web-acceptance-demo`，确认 CLI 看到同样的描述和附件。回到网页删除这个测试 Skill，再执行一次相同命令，应提示找不到；最后用 `Ctrl+C` 停止 Web 服务。
+
 ## 测试
 
 安装 Web 依赖和测试客户端 `httpx` 后，从仓库根目录运行：

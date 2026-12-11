@@ -1,0 +1,6 @@
+Week	Channel	Orders	UnitPrice_USD	ReportedRevenue_USD
+12	Store	12	5	60
+12	Web	8	5	40
+12	Partner		5	20
+12	Store	12	5	60
+Summary	All	32		170

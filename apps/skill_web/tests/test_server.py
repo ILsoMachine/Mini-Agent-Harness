@@ -74,3 +74,14 @@ class SkillWebTests(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/skills/global/screenshot-review").status_code, 403)
         self.assertEqual(self.client.post("/api/import/global", headers={**WRITE, "Content-Length": str(MAX_REQUEST + 1)}).status_code, 413)
         self.assertEqual(self.library.get("screenshot-review").scope, "global")
+
+    def test_lists_ten_presets_and_serves_the_new_voiceover_pair(self):
+        catalog = self.client.get("/api/library").json()["skills"]
+        self.assertEqual(len(catalog), 10)
+        self.assertTrue(all(row["scope"] == "global" for row in catalog))
+        url = "/api/skills/global/voiceover-review"
+        skill = self.client.get(url).json()
+        self.assertEqual({item["mime"] for item in skill["assets"]}, {"text/plain", "audio/wav"})
+        sound = self.client.get(url + "/asset", params={"asset": "voiceover-sample.wav"})
+        self.assertEqual(sound.status_code, 200)
+        self.assertTrue(sound.content.startswith(b"RIFF"))

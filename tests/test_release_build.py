@@ -80,7 +80,10 @@ class ReleaseBuildTests(unittest.TestCase):
             for name in ("agent.py", "miniagent/instructions.md", "miniagent/_installer.py", "prompt_toolkit/__init__.py",
                          "wcwidth/__init__.py", "wcwidth-0.9.1.dist-info/licenses/LICENSE",
                          "miniagent/skill_assets/calibration.wav", "miniagent/skill_assets/clip-reference.mp4",
-                         "miniagent/skill_assets/interface-reference.png"):
+                         "miniagent/skill_assets/interface-reference.png", "miniagent/skill_assets/pdf-page-reference.png",
+                         "miniagent/skill_assets/handoff-draft.md", "miniagent/skill_assets/slide-reference.png",
+                         "miniagent/skill_assets/spreadsheet-sample.txt", "miniagent/skill_assets/image-brief-reference.png",
+                         "miniagent/skill_assets/voiceover-script.txt", "miniagent/skill_assets/voiceover-sample.wav"):
                 self.assertIn(prefix + name, names)
             for info in archive.getmembers():
                 self.assertTrue(info.isfile())

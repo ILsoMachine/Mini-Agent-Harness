@@ -8,7 +8,7 @@
 
 工作区 Skill 保存在 `-C` 指定目录的 `.miniagent/skills.sqlite3`，供该工作区使用。全局库位于 [MiniAgent 用户配置目录](usage.md#用户配置与密钥) 下的 `skills.sqlite3`，同一个系统账号启动的工作区都能访问。工作区条目优先。用 `global:名称` 或 `workspace:名称` 可直接指定范围。管理命令默认列出当前有效条目，写操作默认用工作区库。
 
-首次读取全局库即可看到四个内置 Skill。首次修改全局库时，会在同一事务内把预制项导入本地数据库并应用修改。预制项可以像其他全局 Skill 一样编辑、添加附件或删除。之后的程序启动会保留这些修改。
+新全局库默认显示 10 个预制 Skill。已有全局库读取时也能看到新加入的预制项，下一次成功修改全局库时会将它们一起写入数据库。用户修改、同名自建条目和已删除的旧预制项会保留原状态。预制项可编辑、添加附件或删除。
 
 | 预制 Skill | 自带资源 | 能做什么 |
 | --- | --- | --- |
@@ -16,8 +16,16 @@
 | `audio-transcript` | WAV | 转写录音或辨别样例中的提示音 |
 | `video-review` | MP4 | 检查片段的顺序、画面变化和字幕 |
 | `walkthrough-review` | PNG、WAV、MP4 | 对照三份素材，并标明各条判断的来源 |
+| `pdf-review` | PNG | 检查 PDF 页面截图的排版、表格标签和页码 |
+| `document-review` | Markdown | 审阅草稿并找出遗漏的责任人和日期 |
+| `slide-review` | PNG | 检查幻灯片截图的可读性、对齐和论点 |
+| `spreadsheet-review` | 制表符分隔的 TXT | 检查数据、异常和可重算的汇总 |
+| `image-brief` | PNG | 从参考图整理构图、色彩和生成提示词 |
+| `voiceover-review` | WAV、TXT | 对照语音和脚本，找出漏读、错读或节奏问题 |
 
-预制正文与示例素材随 MiniAgent 发布。截图与录音流程参考 Codex 的公开 [screenshot](https://github.com/openai/skills/tree/main/skills/.curated/screenshot) 和 [transcribe](https://github.com/openai/skills/tree/main/skills/.curated/transcribe)。参考图是示例界面，WAV 含两段提示音，MP4 依次显示 `SELECT`、`REVIEW` 和 `CONFIRM`。
+预制指令和样例为 MiniAgent 编写，参考公开 Codex 工作流。文档和演示流程参考 [PDF](https://github.com/openai/skills/tree/main/skills/.curated/pdf)、[Doc](https://github.com/openai/skills/tree/e6afb0d74cc75d220df2faf3dd6c635c2dc6a108/skills/.curated/doc)、[Slides](https://github.com/openai/skills/tree/e6afb0d74cc75d220df2faf3dd6c635c2dc6a108/skills/.curated/slides) 和 [表格](https://github.com/openai/plugins/blob/main/plugins/google-drive/skills/google-sheets/SKILL.md)。媒体流程参考 [Screenshot](https://github.com/openai/skills/tree/main/skills/.curated/screenshot)、[Transcribe](https://github.com/openai/skills/tree/main/skills/.curated/transcribe)、[ImageGen](https://github.com/openai/skills/tree/main/skills/.system/imagegen) 和 [Speech](https://github.com/openai/skills/tree/main/skills/.curated/speech)。
+
+实际处理 PDF 或幻灯片时，上传页面截图或导出的文本。Word 草稿可用 TXT 或 Markdown，表格可粘贴数据或保存为 UTF-8 TXT。图像简报输出制作规格和提示词。旁白质检样例故意让脚本写 `ten seconds`、语音读 `five seconds`，便于核对模型是否用到了音频。
 
 ## 管理命令
 
@@ -68,3 +76,17 @@ $audio-transcript 请转写本次录音
 支持 UTF-8 `.txt`、`.md`，图片 `.png`、`.jpg`、`.jpeg`、`.webp`，音频 `.wav`、`.mp3`，视频 `.mp4`、`.webm`。每个 Skill 或任务合计最多 8 个附件、16 MiB，其中每份文本附件最多 32 KB。文本直接进入上下文。图片、音频、视频通过 OpenAI 兼容 Chat Completions 作为原生内容项发送，需要网关和模型共同支持所用模态及工具调用。官方 DeepSeek 接入可使用文本 Skill。可通过 `--base-url` 配置支持所需模态的服务，具体格式参见 [OpenRouter 音频](https://openrouter.ai/docs/guides/overview/multimodal/audio) 和 [视频](https://openrouter.ai/docs/guides/overview/multimodal/videos) 文档。
 
 启用会话保存时，二进制附件会以文件保存在 `.miniagent/sessions/<会话 ID>.media/`。会话日志保存附件的名称、类型和哈希。`/continue` 可恢复本轮的二进制输入。开启独立的新任务后，只把之前的文本记录和模型结论带入上下文。`--no-save` 将新附件保存在内存。
+
+## 从仓库运行 CLI 验收
+
+1. 在仓库根目录安装 CLI，再列出预制项。未编辑过的全局库会显示 10 项。
+
+   ```text
+   python -m pip install -e .
+   python -m miniagent skills list --scope global
+   python -m miniagent -C . --no-update-check
+   ```
+
+2. 按启动菜单选择来源、设置 API key 和模型。也可在终端内打开 `/settings`。这个用例使用文本素材，已配置的 DeepSeek 或 OpenAI 兼容文本模型均可。
+3. 发送 `请审阅文档草稿，指出样例中的负责人和截止日期哪些还需要确认。`。终端应显示 `使用 Skill：global:document-review` 和 `handoff-draft.md`。用同一个任务显式指定时，可输入 `$global:document-review 请检查样例里的责任人和日期。`。
+4. 检查回答是否指出三处待确认信息。Lin 的周五缺少具体日期，可访问性审查缺少负责人，Mei 的公告缺少发布时间。输入 `/quit` 退出。

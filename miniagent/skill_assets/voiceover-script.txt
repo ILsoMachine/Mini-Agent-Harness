@@ -1,0 +1,3 @@
+Welcome to the MiniAgent skill library.
+The sample takes ten seconds.
+Open the guide when ready.

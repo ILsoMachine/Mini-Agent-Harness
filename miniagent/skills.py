@@ -15,6 +15,7 @@ from .skill_media import Asset, FORMATS, MAX_ASSETS, MAX_MEDIA_BYTES, check_asse
 NAME = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 MAX_BODY = 64_000
 SCOPES = ("workspace", "global")
+LEGACY_PRESETS = frozenset({"screenshot-review", "audio-transcript", "video-review", "walkthrough-review"})
 
 
 class SkillEntryNotFound(ValueError):
@@ -37,9 +38,13 @@ class Skill:
 
 def preset_catalog():
     directory = Path(__file__).with_name("skill_assets")
-    image = read_asset(directory / "interface-reference.png")
-    audio = read_asset(directory / "calibration.wav")
-    video = read_asset(directory / "clip-reference.mp4")
+
+    def asset(name):
+        return read_asset(directory / name)
+
+    image = asset("interface-reference.png")
+    audio = asset("calibration.wav")
+    video = asset("clip-reference.mp4")
     return (
         Skill("screenshot-review", "检查界面截图中的布局、可读性和视觉层次。",
               "评审任务附件中的截图。内置图片是参考界面。指出确实能看到的问题，按影响排序，每条给出位置和改法。"
@@ -60,6 +65,36 @@ def preset_catalog():
               "按时间顺序总结演示视频，比较界面参考图的视觉风格，并单独记录音频里的提示音或对白。"
               "标明每条结论来自哪个素材。内置 WAV 是独立样例，不能据此推断 MP4 的声音。",
               ("演示素材评审", "review walkthrough"), (image, audio, video), "global"),
+        Skill("pdf-review", "检查 PDF 页面截图中的布局、表格标签和页码。",
+              "逐页评审任务附件里的页面截图，检查文字裁切、边距、表头、单位和页码。输出页码或附件名、可见证据和修改建议。"
+              "有提取文本时可辅助核对内容，版式以页面截图为准。没有任务附件时，检查内置示例。",
+              ("检查 PDF 排版", "pdf 版面审查", "review pdf layout"),
+              (asset("pdf-page-reference.png"),), "global"),
+        Skill("document-review", "审阅文档草稿中的结构、决策、负责人和截止日期。",
+              "以本轮附件或粘贴的草稿为主，区分已决定与待推进事项。列出每项任务的负责人和截止日期，缺失或含糊的信息标为待确认。"
+              "只提出有依据的改写。没有任务附件时，审阅内置的发布交接草稿。",
+              ("审阅文档草稿", "检查交接文档", "review document draft"),
+              (asset("handoff-draft.md"),), "global"),
+        Skill("slide-review", "按页评审幻灯片截图的可读性、对齐和论点。",
+              "依据任务附件中截图的顺序，给出每页的一句话论点，再按影响列出密度、对齐、可读性和证据问题。"
+              "看不清的数据标签应标记出来。没有任务附件时，以内置幻灯片作为评审对象。",
+              ("检查幻灯片", "评审幻灯片", "review slide deck"),
+              (asset("slide-reference.png"),), "global"),
+        Skill("spreadsheet-review", "检查表格导出的数据、异常值和可重算的汇总。",
+              "读取用户提供的表格文本，先确认列和单位，再重算可验证的汇总，标出空值、重复项和异常。"
+              "指出对应行列并解释计算依据。缺少底层公式时标记无法验证。没有任务附件时，检查内置表格片段。",
+              ("检查表格数据", "校验表格汇总", "review spreadsheet data"),
+              (asset("spreadsheet-sample.txt"),), "global"),
+        Skill("image-brief", "把参考图和使用场景整理成可交付的图像制作简报。",
+              "根据任务附件的参考图和用户目标，写出主体、构图、色彩、光线、画幅和排除项。"
+              "先描述画面中观察到的内容，再列可选变化和一段可复用的生成提示词。没有任务附件时使用内置配色参考图。",
+              ("编写图像简报", "整理参考图提示词", "write an image brief"),
+              (asset("image-brief-reference.png"),), "global"),
+        Skill("voiceover-review", "对照录音与旁白脚本，检查漏读、错读和节奏。",
+              "对照任务中的旁白和脚本，逐句列出可听清的文字差异，再评价停顿、语速和术语发音。"
+              "本轮有素材时以本轮素材为主，缺少配对素材时标出无法对照的部分。没有任务附件时对比内置 WAV 与脚本。",
+              ("旁白质检", "对照旁白和脚本", "review voiceover"),
+              (asset("voiceover-script.txt"), asset("voiceover-sample.wav")), "global"),
     )
 
 
@@ -178,6 +213,19 @@ class SkillLibrary:
             exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='skills'").fetchone()
             yield db if exists else None
 
+    @staticmethod
+    def _seen_presets(db):
+        if db is None:
+            return set()
+        history = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='preset_history'").fetchone()
+        if history is None:
+            # An existing original catalog already seeded these four, even if some were deleted.
+            return LEGACY_PRESETS
+        return {name for (name,) in db.execute("SELECT name FROM preset_history")}
+
+    def _pending_presets(self, seen):
+        return (skill for skill in self.presets if skill.name not in seen)
+
     @contextmanager
     def _write(self, scope):
         path = self.path(scope)
@@ -194,10 +242,21 @@ class SkillLibrary:
                 db.execute("CREATE TABLE skills (name TEXT PRIMARY KEY, description TEXT NOT NULL, body TEXT NOT NULL, phrases TEXT NOT NULL)")
                 db.execute("CREATE TABLE assets (skill TEXT REFERENCES skills(name) ON DELETE CASCADE, "
                            "name TEXT COLLATE NOCASE, mime TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY (skill, name))")
-                if scope == "global":
-                    for skill in self.presets:
-                        self._insert(db, skill)
+            if scope == "global":
+                self._record_presets(db, self._seen_presets(None if new else db))
             yield db
+
+    def _record_presets(self, db, seen):
+        pending = tuple(self._pending_presets(seen))
+        if not pending:
+            return
+        db.execute("CREATE TABLE IF NOT EXISTS preset_history (name TEXT PRIMARY KEY)")
+        existing = {name for (name,) in db.execute("SELECT name FROM skills")}
+        for skill in pending:
+            if skill.name not in existing:
+                self._insert(db, skill)
+        db.executemany("INSERT OR IGNORE INTO preset_history VALUES (?)",
+                       ((name,) for name in seen.union(skill.name for skill in pending)))
 
     @staticmethod
     def _insert(db, skill):
@@ -209,9 +268,10 @@ class SkillLibrary:
         items = {}
         for source in (scope,) if scope else ("global", "workspace"):
             with self._read(source) as db:
+                if source == "global":
+                    for skill in self._pending_presets(self._seen_presets(db)):
+                        items[skill.name] = (skill.name, skill.description, skill.match, source)
                 if db is None:
-                    if source == "global":
-                        items.update({skill.name: (skill.name, skill.description, skill.match, source) for skill in self.presets})
                     continue
                 for name, description, phrases in db.execute("SELECT name, description, phrases FROM skills"):
                     items[name] = (name, description, tuple(json.loads(phrases)), source)
@@ -224,17 +284,16 @@ class SkillLibrary:
             raise ValueError("Skill 范围须为 workspace 或 global。")
         for source in (scope,) if scope else SCOPES:
             with self._read(source) as db:
-                if db is None:
-                    if source == "global":
-                        for skill in self.presets:
-                            if skill.name == name:
-                                return skill
-                    continue
-                row = db.execute("SELECT description, body, phrases FROM skills WHERE name=?", (name,)).fetchone()
-                if row:
-                    assets = tuple(Asset(*asset) for asset in db.execute(
-                        "SELECT name, mime, data FROM assets WHERE skill=? ORDER BY name", (name,)))
-                    return Skill(name, row[0], row[1], tuple(json.loads(row[2])), assets, source)
+                if db is not None:
+                    row = db.execute("SELECT description, body, phrases FROM skills WHERE name=?", (name,)).fetchone()
+                    if row:
+                        assets = tuple(Asset(*asset) for asset in db.execute(
+                            "SELECT name, mime, data FROM assets WHERE skill=? ORDER BY name", (name,)))
+                        return Skill(name, row[0], row[1], tuple(json.loads(row[2])), assets, source)
+                if source == "global":
+                    for skill in self._pending_presets(self._seen_presets(db)):
+                        if skill.name == name:
+                            return skill
         raise SkillEntryNotFound(f"找不到 Skill：{name}")
 
     def add(self, skill, scope):

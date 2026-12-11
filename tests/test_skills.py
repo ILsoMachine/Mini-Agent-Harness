@@ -1,7 +1,8 @@
 import base64
 import io
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -9,7 +10,7 @@ from unittest.mock import patch
 from miniagent.api import APIError, ChatClient
 from miniagent.cli import main
 from miniagent.sessions import Session
-from miniagent.skills import Skill, SkillLibrary, import_skill
+from miniagent.skills import LEGACY_PRESETS, Skill, SkillLibrary, import_skill
 from miniagent.skill_turn import prepare_task
 from tests.test_cli import completion
 
@@ -29,7 +30,7 @@ class SkillTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_workspace_shadow_global_presets_and_deleted_preset_stays_deleted(self):
-        self.assertEqual(len(self.first_library.list("global")), 4)
+        self.assertEqual(len(self.first_library.list("global")), 10)
         self.assertFalse(self.profile.exists())
         local = Skill("video-review", "Local description", "Local instructions")
         self.first_library.add(local, "workspace")
@@ -42,6 +43,48 @@ class SkillTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "video-review"):
             SkillLibrary(self.second, self.profile).get("video-review")
         self.assertEqual(self.first_library.get("video-review").body, local.body)
+
+    def test_new_presets_show_up_for_legacy_sqlite_without_restoring_or_overwriting_entries(self):
+        library = self.first_library
+        library.edit(Skill("screenshot-review", "Custom description", "Old edits"), "global")
+        library.delete("video-review", "global")
+        with closing(sqlite3.connect(library.path("global"))) as db, db:
+            extra = [(name,) for name, _, _, _ in library.list("global") if name not in LEGACY_PRESETS]
+            db.executemany("DELETE FROM assets WHERE skill=?", extra)
+            db.executemany("DELETE FROM skills WHERE name=?", extra)
+            db.execute("DROP TABLE preset_history")
+            db.execute("INSERT INTO skills VALUES (?, ?, ?, ?)", ("pdf-review", "Custom PDF workflow", "Keep it", "[]"))
+
+        upgraded = self.second_library
+        self.assertIn("voiceover-review", {name for name, _, _, _ in upgraded.list("global")})
+        self.assertEqual(upgraded.get("pdf-review").body, "Keep it")
+        self.assertEqual(upgraded.get("screenshot-review").body, "Old edits")
+        with self.assertRaisesRegex(ValueError, "video-review"):
+            upgraded.get("video-review")
+        with closing(sqlite3.connect(library.path("global"))) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='preset_history'").fetchone())
+
+        self.assertEqual([asset.mime for asset in upgraded.get("voiceover-review").assets], ["text/plain", "audio/wav"])
+        upgraded.delete("voiceover-review", "global")
+        refreshed = SkillLibrary(self.first, self.profile)
+        for name in ("video-review", "voiceover-review"):
+            with self.assertRaisesRegex(ValueError, name):
+                refreshed.get(name)
+        self.assertEqual(refreshed.get("pdf-review").body, "Keep it")
+        self.assertEqual(refreshed.get("spreadsheet-review").assets[0].name, "spreadsheet-sample.txt")
+
+    def test_new_presets_match_and_attach_reference_media(self):
+        expected = {
+            "审阅文档草稿": {"text/markdown"}, "检查 PDF 排版": {"image/png"},
+            "检查幻灯片": {"image/png"}, "检查表格数据": {"text/plain"},
+            "编写图像简报": {"image/png"}, "旁白质检": {"text/plain", "audio/wav"},
+        }
+        for prompt, formats in expected.items():
+            with self.subTest(prompt=prompt):
+                matches = self.first_library.match(prompt)
+                self.assertEqual(len(matches), 1)
+                name, scope = matches[0]
+                self.assertEqual({asset.mime for asset in self.first_library.get(name, scope).assets}, formats)
 
     def test_imports_mixed_assets_and_prepares_explicit_or_automatic_selection(self):
         source = self.first / "package"
