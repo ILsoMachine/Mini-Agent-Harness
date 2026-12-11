@@ -134,6 +134,14 @@ def main(argv=None):
         if ui.completer is not None:
             ui.completer.choices["model"] = lambda: known_models
             ui.completer.choices["resume"] = lambda: ["latest", *[item["id"] for item in session.list_saved()[:30]]]
+
+            def skill_choices(scope):
+                try:
+                    return library.list(scope)
+                except (OSError, sqlite3.Error, ValueError):
+                    return ()
+
+            ui.completer.skill_choices = skill_choices
         processes = ProcessManager(workspace, ui.approve, redact, secrets=(key,))
         registry = ToolRegistry(workspace, processes, ui.approve, redact, lambda: ui.approval)
         if args.resume:
@@ -143,7 +151,7 @@ def main(argv=None):
             ui.restore(session.messages)
             ui.notice(f"已恢复 {session.data['id']}；后台任务不跨进程恢复。")
         agent = Agent(client, session, registry, redact.value(fixed), ui, args.max_rounds, args.context_chars,
-                      args.context_tokens, phase_diagnostics=args.phase_diagnostics)
+                      args.context_tokens, phase_diagnostics=args.phase_diagnostics, skill_library=library)
         ui.context_provider = agent.context_usage
 
         def connect(edit=False, *, saved_only=False):
@@ -196,8 +204,8 @@ def main(argv=None):
                                 auto=not args.no_auto_skills, notice=ui.notice)
 
         if task:
-            prompt, context, media = prepare(task)
-            return 0 if ui.run_action(lambda: agent.run(prompt, interactive=False, skill_context=context, media=media), client=client,
+            prompt, context, media, skill = prepare(task)
+            return 0 if ui.run_action(lambda: agent.run(prompt, interactive=False, skill_context=context, media=media, skill=skill), client=client,
                                       processes=processes, allow_input=True) else 1
         while True:
             try:
@@ -227,7 +235,7 @@ def main(argv=None):
                             ])
                             if not name:
                                 continue
-                            skill = library.get(name)
+                            skill = library.get(name, load_assets=False)
                             next_skill = f"{skill.scope}:{skill.name}"
                             ui.notice(f"下一条任务使用 {next_skill}")
                         elif not words or words == ["help"]:
@@ -405,12 +413,10 @@ def main(argv=None):
                         ui.error("未知命令或参数；输入 /help 查看帮助。")
                     continue
                 connect()
-                prompt, context, media = prepare(prompt)
-                if media and config.provider != "openai":
-                    raise ValueError("图片、音频和视频需要支持对应模态的 OpenAI 兼容模型。请切换来源后重试。")
+                prompt, context, media, skill = prepare(prompt)
                 next_skill = None
                 next_attachments.clear()
-                ui.run_action(lambda: agent.run(prompt, interactive=ui.tty, skill_context=context, media=media), client=client,
+                ui.run_action(lambda: agent.run(prompt, interactive=ui.tty, skill_context=context, media=media, skill=skill), client=client,
                               processes=processes, allow_input=True)
             except KeyboardInterrupt:
                 ui.end_stream()

@@ -1,6 +1,6 @@
 # 终端交互
 
-`/skills` 查询、管理或选择 Skill，`/attach` 管理下一条任务的本地附件。参见 [Skill 库](skills.md)。
+`/skills` 查询、管理或选择 Skill，`/attach` 管理下一条任务的本地附件。在输入开头键入 `$` 或在 `/skills use ` 后输入名称前缀，可按 Tab 补全 Skill。参见 [Skill 库](skills.md)。
 
 [文档索引](README.md) · [仓库首页](../README.md) · [Agent 开发入口](../AGENTS.md)
 

@@ -98,6 +98,52 @@ class LiveTerminalTests(unittest.TestCase):
     def wait(self, event):
         self.assertTrue(event.wait(3), "expected terminal state was not reached")
 
+    def test_cli_completes_global_skill_in_the_live_input(self):
+        import json
+
+        from miniagent.api import ChatClient
+        from miniagent.cli import main
+        from tests.test_cli import completion
+
+        with self.terminal() as env, tempfile.TemporaryDirectory() as directory:
+            ready, offered, finished = [threading.Event() for _ in range(3)]
+
+            def capture(app, transcript):
+                request = env.ui._request
+                if request and request["kind"] == "read":
+                    ready.set()
+                    state = app.current_buffer.complete_state
+                    if state and any(item.text == "global:document-review" for item in state.completions):
+                        offered.set()
+                    if "review complete" in transcript:
+                        finished.set()
+
+            self.observe(env.ui, capture)
+
+            def keys():
+                self.wait(ready)
+                env.pipe.send_text("$global:doc")
+                self.wait(offered)
+                env.pipe.send_text("\t请检查样例里的责任人和日期。\r")
+                self.wait(finished)
+                env.pipe.send_text("/quit\r")
+
+            env.send(keys)
+            read_reference = {"id": "read-reference", "type": "function", "function": {
+                "name": "read_skill_resource", "arguments": json.dumps({"path": "assets/handoff-draft.md"})}}
+            with patch("miniagent.cli.Terminal", return_value=env.ui), \
+                    patch("miniagent.config.user_directory", return_value=Path(directory) / "profile"), \
+                    patch("miniagent.skills.user_skill_directory", return_value=Path(directory) / "global-skills"), \
+                    patch("miniagent.cli.credentials", return_value="test-key"), \
+                    patch.object(ChatClient, "complete", side_effect=[completion(None, [read_reference]),
+                                                                      completion("[final_answer]\nreview complete")]) as call:
+                self.assertEqual(main(["-C", directory, "--provider", "openai", "--model", "test-model", "--no-save",
+                                       "--no-update-check"]), 0)
+            first = call.call_args_list[0].args[0][-1]["content"]
+            self.assertIn("handoff-draft.md", first)
+            self.assertNotIn("Lin will update", first)
+            self.assertIn("Lin will update", call.call_args_list[1].args[0][-1]["content"])
+
     def test_header_updates_in_place_after_slash_commands(self):
         from miniagent.cli import main
 

@@ -15,13 +15,13 @@ from starlette.datastructures import UploadFile
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from miniagent.skill_media import MAX_ASSETS, MAX_MEDIA_BYTES, asset_from_bytes
-from miniagent.skills import (MAX_BODY, Skill, SkillAlreadyExists, SkillEntryNotFound, SkillLibrary,
-                              parse_skill_markdown)
+from miniagent.skills import (MAX_BODY, MAX_HEADER, Skill, SkillAlreadyExists, SkillEntryNotFound, SkillLibrary,
+                              asset_metadata, parse_skill_markdown)
 
 
 Scope = Literal["workspace", "global"]
 STATIC = Path(__file__).with_name("static")
-MAX_IMPORT = MAX_BODY + 8192
+MAX_IMPORT = MAX_BODY + MAX_HEADER + 1024
 MAX_REQUEST = MAX_MEDIA_BYTES + MAX_IMPORT + 128_000
 
 
@@ -75,9 +75,11 @@ class NewSkill(SkillFields):
 
 
 def details(skill):
+    assets = asset_metadata(skill.directory) if skill.directory is not None else [
+        {"name": item.name, "mime": item.mime, "size": len(item.data)} for item in skill.assets
+    ]
     return {"name": skill.name, "description": skill.description, "body": skill.body, "match": skill.match,
-            "scope": skill.scope, "assets": [{"name": item.name, "mime": item.mime, "size": len(item.data)}
-                                              for item in skill.assets]}
+            "scope": skill.scope, "assets": assets}
 
 
 def filename(upload):
@@ -159,7 +161,7 @@ def create_app(workspace, global_directory=None):
 
     @app.get("/api/skills/{scope}/{name}")
     def get_skill(scope: Scope, name: str):
-        return details(library.get(name, scope))
+        return details(library.get(name, scope, load_assets=False))
 
     @app.post("/api/skills/{scope}", status_code=201)
     def add_skill(scope: Scope, fields: NewSkill):
@@ -185,7 +187,7 @@ def create_app(workspace, global_directory=None):
     @app.put("/api/skills/{scope}/{name}")
     def update_skill(scope: Scope, name: str, fields: SkillFields):
         library.edit(Skill(name, fields.description, fields.body, tuple(fields.match)), scope)
-        return details(library.get(name, scope))
+        return details(library.get(name, scope, load_assets=False))
 
     @app.delete("/api/skills/{scope}/{name}", status_code=204)
     def delete_skill(scope: Scope, name: str):
@@ -194,11 +196,7 @@ def create_app(workspace, global_directory=None):
 
     @app.get("/api/skills/{scope}/{name}/asset")
     def get_asset(scope: Scope, name: str, asset: str, request: Request):
-        skill = library.get(name, scope)
-        for item in skill.assets:
-            if item.name == asset:
-                return asset_response(item, request.headers.get("range"))
-        raise HTTPException(404, "找不到附件。")
+        return asset_response(library.get_asset(name, asset, scope), request.headers.get("range"))
 
     @app.post("/api/skills/{scope}/{name}/asset")
     async def add_assets(scope: Scope, name: str, request: Request):
@@ -207,7 +205,7 @@ def create_app(workspace, global_directory=None):
             if not assets:
                 raise ValueError("请选择要添加的附件。")
             await run_in_threadpool(library.put_assets, name, assets, scope)
-        return details(await run_in_threadpool(library.get, name, scope))
+        return details(await run_in_threadpool(library.get, name, scope, load_assets=False))
 
     @app.delete("/api/skills/{scope}/{name}/asset", status_code=204)
     def delete_asset(scope: Scope, name: str, asset: str):

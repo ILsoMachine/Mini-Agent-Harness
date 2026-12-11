@@ -11,6 +11,20 @@ PHASE_INSTRUCTION = (
 )
 
 
+def _input_content(content):
+    if not isinstance(content, list):
+        return content
+    parts = []
+    for part in content:
+        kind = part["type"]
+        if kind == "text":
+            part = {"type": "input_text", "text": part["text"]}
+        elif kind in {"image_url", "video_url"}:
+            part = {"type": "input_" + kind.removesuffix("_url"), **{kind: part[kind]["url"]}}
+        parts.append(part)
+    return parts
+
+
 def payload(config, messages, tools, stream):
     items = []
     for message in messages:
@@ -20,7 +34,7 @@ def payload(config, messages, tools, stream):
             items.append({"type": "function_call_output", "call_id": message["tool_call_id"], "output": content})
             continue
         if role != "assistant":
-            items.append({"type": "message", "role": role, "content": content})
+            items.append({"type": "message", "role": role, "content": _input_content(content)})
             continue
         phase = message.get("phase")
         if message.get("completion_deferred"):

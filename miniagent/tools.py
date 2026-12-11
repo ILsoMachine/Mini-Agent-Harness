@@ -19,6 +19,7 @@ import tempfile
 from typing import Any, Callable
 
 from .locks import acquire_lock
+from .skill_files import read_resource
 from .tool_errors import ToolError, tool_failure
 
 
@@ -90,6 +91,8 @@ SCHEMAS = [
              "offset": {"type": "integer", "minimum": 1, "description": "First line, default 1"},
              "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
              "column": {"type": "integer", "minimum": 0, "description": "Character offset within first line; default 0"}}, ["path"]),
+    _schema("read_skill_resource", "Read a needed reference, example or script from the active Skill. Images, audio and video are attached to the next model request.",
+            {"path": _string("File path relative to the active Skill, e.g. references/EXAMPLES.md")}, ["path"]),
     _schema("list_symbols", "List Python classes and function definitions with line ranges. Use read_file for source.",
             {"path": _string("Python .py or .pyi file"),
              "offset": {"type": "integer", "minimum": 0},
@@ -199,7 +202,8 @@ def _literal_matching_lines(content: str, needle: str):
 
 
 class ToolRegistry:
-    parallel_safe = frozenset({"list_directory", "find_files", "search_text", "read_file", "list_symbols", "read_tool_result"})
+    parallel_safe = frozenset({"list_directory", "find_files", "search_text", "read_file", "list_symbols",
+                               "read_tool_result", "read_skill_resource"})
     def __init__(self, workspace: Path, process_manager: Any,
                  approve: Callable[[str, str], bool], redact: Callable[[str], str], permission_mode=None):
         self.workspace = Path(workspace).resolve(strict=True)
@@ -211,15 +215,32 @@ class ToolRegistry:
         self.permission_mode = permission_mode or (lambda: 'ask')
         self._specs = {schema["function"]["name"]: schema["function"]["parameters"] for schema in SCHEMAS}
         self.session = None
+        self.skill_directory = None
 
     @property
     def schemas(self):
+        schemas = SCHEMAS if self.skill_directory else [schema for schema in SCHEMAS
+                                                        if schema['function']['name'] != 'read_skill_resource']
         if self.permission_mode() == 'read-only':
-            return [schema for schema in SCHEMAS if schema['function']['name'] in self.parallel_safe | {'poll_command'}]
-        return SCHEMAS
+            return [schema for schema in schemas if schema['function']['name'] in self.parallel_safe | {'poll_command'}]
+        return schemas
 
     def bind_session(self, session):
         self.session = session
+
+    def bind_skill(self, directory):
+        self.skill_directory = directory
+
+    def _read_skill_resource(self, path: str):
+        if self.skill_directory is None:
+            raise ToolError("No Skill is active for this task.", "NOT_FOUND")
+        asset = read_resource(self.skill_directory, path)
+        result = {"ok": True, "path": path, "mime": asset.mime}
+        if asset.mime.startswith("text/"):
+            result["content"] = asset.data.decode("utf-8-sig")
+        else:
+            result["_skill_attachment"] = asset
+        return result
 
     def _read_tool_result(self, tool_call_id: str, offset: int = 0, limit: int = 8000):
         if self.session is not None:

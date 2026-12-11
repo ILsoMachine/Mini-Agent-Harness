@@ -1,6 +1,7 @@
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -17,6 +18,9 @@ class SkillWebTests(unittest.TestCase):
         sandbox = tempfile.TemporaryDirectory()
         self.addCleanup(sandbox.cleanup)
         root = Path(sandbox.name)
+        config = patch("miniagent.config.user_directory", return_value=root / "profile")
+        config.start()
+        self.addCleanup(config.stop)
         self.library = SkillLibrary(root, root / "profile")
         self.client = TestClient(create_app(root, root / "profile"), base_url="http://localhost")
         self.addCleanup(self.client.close)

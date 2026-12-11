@@ -59,6 +59,7 @@ def help_text():
     lines.extend([
         "",
         "增强输入：输入 / 显示菜单；↑/↓ 选择，Tab 补全，Enter 执行。",
+        "输入 $ 或 /skills use 后可用 Tab 补全 Skill 名称。",
         "Ctrl+T 切换工具摘要/详情；执行中即时切换，输入时可查看历史工具调用。",
         "Enter 提交；Alt+Enter 或 Ctrl+J 换行；支持直接粘贴多行。",
         "←/→、Backspace、Delete 按字符操作；Ctrl+W 删除一个英文单词或一个汉字。",
@@ -69,18 +70,38 @@ def help_text():
 
 
 class SlashCompleter(Completer):
-    """Prefix menu, with optional live argument choices keyed by command name."""
+    """Complete slash commands and Skill references at the start of an input."""
 
-    def __init__(self, choices=None):
+    def __init__(self, choices=None, *, skill_choices=None):
         if Completion is None:
             raise ImportError("Install mini-agent-harness[terminal] for enhanced input")
         self.choices = choices or {}
+        self.skill_choices = skill_choices
+
+    def _complete_skill(self, token):
+        if self.skill_choices is None or any(char.isspace() for char in token):
+            return
+        labels = {"global": "全局", "workspace": "工作区"}
+        scope, separator, prefix = token.partition(":")
+        if not separator:
+            scope, prefix = None, token
+        elif scope not in labels:
+            return
+        for name, description, _, source in self.skill_choices(scope):
+            if name.startswith(prefix):
+                value = f"{source}:{name}" if scope else name
+                yield Completion(value, start_position=-len(token), display_meta=f"{labels[source]} · {description}")
 
     def get_completions(self, document, complete_event):
         text = document.text_before_cursor
-        # A command occupies the first and only input line. Do not complete paths
-        # or command names in the middle of an ordinary prompt/pasted paragraph.
-        if not text.startswith("/") or "\n" in document.text or document.text_after_cursor:
+        # Limit completions to the first input line and keep the rest of a prompt intact.
+        if "\n" in document.text or document.text_after_cursor:
+            return
+        prompt = text.lstrip()
+        if prompt.startswith("$"):
+            yield from self._complete_skill(prompt[1:])
+            return
+        if not text.startswith("/"):
             return
         if not any(char.isspace() for char in text):
             prefix = text[1:]
@@ -95,6 +116,11 @@ class SlashCompleter(Completer):
                         )
             return
         name, _, tail = text.partition(" ")
+        if name == "/skills":
+            action, separator, token = tail.lstrip().partition(" ")
+            if action == "use" and separator:
+                yield from self._complete_skill(token.lstrip())
+                return
         if " " in tail or not name or not tail and not text.endswith(" "):
             return
         command = next((item for item in COMMANDS if name[1:] in (item.name, *item.aliases)), None)
@@ -157,8 +183,9 @@ def register_completion_bindings(bindings, completer):
     def submit(event):
         buffer = event.current_buffer
         state = buffer.complete_state
-        # An untouched argument menu must not silently choose a model/permission.
-        if (state and state.current_completion) or not buffer.text.endswith(" "):
+        # A Skill prefix submits as typed unless the user chose a candidate.
+        implicit_command = not buffer.text.endswith(" ") and not buffer.text.lstrip().startswith("$")
+        if (state and state.current_completion) or implicit_command:
             completion = selected(buffer)
             if completion:
                 buffer.apply_completion(completion)

@@ -27,6 +27,7 @@
 | `find_files(pattern="*", path=".", offset=0, limit=100)` | 对工作区相对路径做 glob 匹配，无斜杠的模式匹配文件名。`**` 可匹配零级或多级目录，`*?[]` 不跨目录；返回 `files`，用 `next_offset` 翻页。 |
 | `search_text(query 或 queries, path=".", case_sensitive=true, offset=0, limit=100, include_glob="*", exclude_glob="", context_lines=0, files_only=false)` | 支持单文件或目录。用 `query` 搜索单个词，或用 `queries` 一次搜索 1–16 个词，命中任意词即算匹配。同一行只计一次。 |
 | `read_file(path, offset=1, limit=200, column=0)` | 返回带行号的 `content`。`offset` 从第 1 行起，`column` 从第 0 个字符起。 |
+| `read_skill_resource(path)` | 仅在任务选中 Skill 时提供。接受相对于 Skill 目录的文件路径。UTF-8 文本作为工具结果返回，图片、音频和视频进入下一轮模型请求。 |
 | `list_symbols(path, offset=0, limit=100)` | 用 Python 标准库静态解析 `.py` / `.pyi`，返回 `[限定名, 类型, 起始行, 结束行]`。用 `next_offset` 翻页，再用 `read_file` 读取对应范围。语法错误时可直接读取源码。 |
 | `read_tool_result(tool_call_id, offset=0, limit=8000)` | 读取当前会话归档中的完整工具结果，不重新执行。偏移按序列化结果的字符计数；`limit` 为 1–24,000；返回 `content`、`next_offset`、`truncated`、`total_chars`。 |
 

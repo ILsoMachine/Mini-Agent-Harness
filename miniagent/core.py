@@ -1,5 +1,6 @@
 """The agent loop: checkpoint -> request -> checkpoint calls -> execute -> observe."""
 
+import hashlib
 import json
 import threading
 import time
@@ -11,7 +12,8 @@ from .tool_errors import tool_failure
 from .messages import (PHASE_CONFIRMED_NOTICE, PHASE_UNCONFIRMED_NOTICE, MessageDisplay, classify,
                        unapplied_marker)
 from .budget import CONTEXT_TOKENS, estimate_tokens, model_observation, preview_result
-from .skill_media import Asset, FORMATS, MAX_ASSETS, check_asset_budget, media_part
+from .skill_media import Asset, FORMATS, MAX_ASSETS, MAX_MEDIA_BYTES, check_asset_budget, media_part
+from .skills import SkillEntryNotFound
 
 
 PHASE_REMINDER = (
@@ -33,12 +35,13 @@ RESUMABLE = {'interrupted', 'limit', 'waiting_jobs', 'awaiting_model', 'stalled'
 
 class Agent:
     def __init__(self, client, session, tools, fixed, ui, max_rounds=40, context_chars=None,
-                 context_tokens=CONTEXT_TOKENS, *, phase_diagnostics=False):
+                 context_tokens=CONTEXT_TOKENS, *, phase_diagnostics=False, skill_library=None):
         self.client, self.session, self.tools = client, session, tools
         self.fixed, self.ui = fixed, ui
         self.max_rounds, self.context_chars = max_rounds, context_chars
         self.context_tokens = context_tokens
         self.phase_diagnostics = phase_diagnostics
+        self.skill_library = skill_library
         if hasattr(tools, "bind_session"):
             tools.bind_session(session)
 
@@ -326,7 +329,7 @@ class Agent:
         finally:
             dispatch.close()
 
-    def run(self, prompt=None, *, interactive=None, skill_context="", media=()):
+    def run(self, prompt=None, *, interactive=None, skill_context="", media=(), skill=None):
         if prompt is None and not self.can_continue:
             raise ValueError("当前会话没有可继续的任务。")
         started = time.monotonic()
@@ -336,8 +339,10 @@ class Agent:
             manager.wait_for_tasks = not interactive
             manager.followup_pending = self.ui.has_pending_inputs if interactive or self.ui.editor else None
         try:
-            return self._run(prompt, managed_wait=manager is not None, skill_context=skill_context, media=media)
+            return self._run(prompt, managed_wait=manager is not None, skill_context=skill_context, media=media, skill=skill)
         finally:
+            if hasattr(self.tools, "bind_skill"):
+                self.tools.bind_skill(None)
             if manager is not None:
                 manager.turn_wait_ms = None
                 manager.wait_for_tasks = False
@@ -356,21 +361,32 @@ class Agent:
             self.session.append({'role': 'user', 'content': prompt})
         return bool(pending)
 
-    def _check_media_provider(self):
-        if self.client.config.provider != "openai":
-            raise ValueError("图片、音频和视频需要支持对应模态的 OpenAI 兼容模型。请切换来源后重试。")
+    def _turn_start(self):
+        return self.session.data["active_turn"].get("start", 0)
+
+    def _active_user(self):
+        return next((entry for entry in self.session.messages[self._turn_start():] if entry["role"] == "user"
+                     and (entry.get("skill_media") or entry.get("skill_ref")
+                          or not entry["content"].startswith("MiniAgent runtime: "))), {})
+
+    def _resource_media(self):
+        start = self._turn_start()
+        return [entry["resource_media"] for entry in self.session.messages[start:]
+                if entry.get("resource_turn") == start and "resource_media" in entry]
 
     def _wire_messages(self, messages):
-        start = self.session.data["active_turn"].get("start", 0)
-        original = next((entry for entry in self.session.messages[start:] if entry["role"] == "user"
-                         and (entry.get("skill_media") or not entry["content"].startswith("MiniAgent runtime: "))), {})
+        original = self._active_user()
         references = original.get("skill_media")
+        resources = self._resource_media()
         result = []
         inserted = False
         for message in messages:
-            if "skill_media" in message:
+            if any(key in message for key in ("skill_media", "skill_ref", "resource_media")):
                 message = dict(message)
-                if message.pop("skill_media") is references and references:
+                message.pop("skill_ref", None)
+                message.pop("resource_media", None)
+                message.pop("resource_turn", None)
+                if message.pop("skill_media", None) is references and references:
                     message["content"] = self._media_content(message["content"], references)
                     inserted = True
             result.append(message)
@@ -378,10 +394,11 @@ class Agent:
             # A resumed, paused turn may start before the current context window.
             original = next(self._model_history([original]))
             result.append({"role": "user", "content": self._media_content(original["content"], references)})
-        return result, bool(references)
+        if resources:
+            result.append({"role": "user", "content": self._media_content("Media returned by read_skill_resource:", resources)})
+        return result, bool(references or resources)
 
     def _media_content(self, text, references):
-        self._check_media_provider()
         if not isinstance(references, list) or len(references) > MAX_ASSETS:
             raise ValueError("无效的会话附件记录。")
         assets = []
@@ -396,16 +413,22 @@ class Agent:
             parts.extend([{"type": "text", "text": asset.name}, media_part(asset.mime, asset.data)])
         return parts
 
-    def _run(self, prompt, *, managed_wait=False, skill_context="", media=()):
+    def _run(self, prompt, *, managed_wait=False, skill_context="", media=(), skill=None):
         self.ui.check_cancelled()
         if media:
-            self._check_media_provider()
-            references = [{"label": label, "mime": asset.mime, "digest": self.session.store_media(asset.data)}
+            references = [{"label": label, "mime": asset.mime, "digest": self.session.store_media(asset.data), "size": len(asset.data)}
                           for label, asset in media]
         if hasattr(self.tools, "bind_session"):
             self.tools.bind_session(self.session)
         self._wait_notice = False
         self._select_turn(prompt)
+        if prompt is None:
+            skill = self._active_user().get("skill_ref")
+        if skill and self.skill_library is not None and hasattr(self.tools, "bind_skill"):
+            try:
+                self.tools.bind_skill(self.skill_library.directory(skill))
+            except SkillEntryNotFound:
+                self.ui.notice("已选 Skill 目录不再可用。")
         if self.session.data['status'] != 'awaiting_model':
             self.session.data['status'] = 'running'
         if prompt is not None:
@@ -413,6 +436,8 @@ class Agent:
             message = {"role": "user", "content": prompt}
             if skill_context:
                 message["skill_context"] = skill_context
+            if skill:
+                message["skill_ref"] = skill
             if media:
                 message["skill_media"] = references
             self.session.append(message)
@@ -462,7 +487,7 @@ class Agent:
                     )
                 except APIError as error:
                     if has_media and error.status in (400, 413, 415, 422):
-                        raise APIError("模型端点拒绝了含附件的请求。请检查模型支持的输入模态、格式和大小。",
+                        raise APIError(f"模型端点拒绝了含附件的请求（HTTP {error.status}）。请检查模型支持的输入模态、格式和大小。",
                                        status=error.status, request_id=error.request_id) from None
                     raise
                 self.ui.check_cancelled()
@@ -597,8 +622,23 @@ class Agent:
             result = future.result() if future is not None else self._execute(call)
             if name in {'run_command', 'poll_command', 'cancel_command'}:
                 self._track_job(name, result)
-            self.session.append({"role": "tool", "tool_call_id": call["id"],
-                                 "content": json.dumps(result, ensure_ascii=False)})
+            observation = {"role": "tool", "tool_call_id": call["id"]}
+            attachment = result.pop("_skill_attachment", None)
+            if attachment is not None:
+                references = self._resource_media()
+                digest = hashlib.sha256(attachment.data).hexdigest()
+                if not any(item["digest"] == digest and item["label"] == result["path"] for item in references):
+                    references.extend(self._active_user().get("skill_media", ()))
+                    if (len(references) >= MAX_ASSETS or sum(item.get("size", 0) for item in references)
+                            + len(attachment.data) > MAX_MEDIA_BYTES):
+                        result = tool_failure("INVALID_ARGUMENT", "任务附件和已读取的 Skill 媒体超过大小或数量限制。")
+                    else:
+                        observation.update(resource_turn=self._turn_start(), resource_media={
+                            "label": result["path"], "mime": attachment.mime,
+                            "digest": self.session.store_media(attachment.data), "size": len(attachment.data),
+                        })
+            observation["content"] = json.dumps(result, ensure_ascii=False)
+            self.session.append(observation)
             self.ui.result(result)
 
     def _track_job(self, name, result):

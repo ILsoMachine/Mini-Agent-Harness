@@ -1,5 +1,6 @@
 import base64
 import io
+import json
 from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 import sqlite3
@@ -10,7 +11,7 @@ from unittest.mock import patch
 from miniagent.api import APIError, ChatClient
 from miniagent.cli import main
 from miniagent.sessions import Session
-from miniagent.skills import LEGACY_PRESETS, Skill, SkillLibrary, import_skill
+from miniagent.skills import Skill, SkillLibrary, import_skill
 from miniagent.skill_turn import prepare_task
 from tests.test_cli import completion
 
@@ -26,6 +27,9 @@ class SkillTests(unittest.TestCase):
         self.first_library = SkillLibrary(self.first, self.profile)
         self.second_library = SkillLibrary(self.second, self.profile)
         patcher = patch("miniagent.config.user_directory", return_value=self.profile)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch("miniagent.skills.user_skill_directory", return_value=self.profile)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -45,32 +49,34 @@ class SkillTests(unittest.TestCase):
         self.assertEqual(self.first_library.get("video-review").body, local.body)
 
     def test_new_presets_show_up_for_legacy_sqlite_without_restoring_or_overwriting_entries(self):
-        library = self.first_library
-        library.edit(Skill("screenshot-review", "Custom description", "Old edits"), "global")
-        library.delete("video-review", "global")
-        with closing(sqlite3.connect(library.path("global"))) as db, db:
-            extra = [(name,) for name, _, _, _ in library.list("global") if name not in LEGACY_PRESETS]
-            db.executemany("DELETE FROM assets WHERE skill=?", extra)
-            db.executemany("DELETE FROM skills WHERE name=?", extra)
-            db.execute("DROP TABLE preset_history")
-            db.execute("INSERT INTO skills VALUES (?, ?, ?, ?)", ("pdf-review", "Custom PDF workflow", "Keep it", "[]"))
+        self.profile.mkdir()
+        previous = self.profile / "skills.sqlite3"
+        with closing(sqlite3.connect(previous)) as db, db:
+            db.execute("CREATE TABLE skills (name TEXT, description TEXT, body TEXT, phrases TEXT)")
+            db.execute("CREATE TABLE assets (skill TEXT, name TEXT, mime TEXT, data BLOB)")
+            db.executemany("INSERT INTO skills VALUES (?, ?, ?, ?)", [
+                ("pdf-review", "Custom PDF workflow", "Keep it", "[]"),
+                ("screenshot-review", "Custom description", "Old edits", "[]"),
+            ])
+            db.execute("INSERT INTO assets VALUES (?, ?, ?, ?)", ("pdf-review", "reference.txt", "text/plain", b"Notes"))
+        old_data = previous.read_bytes()
 
         upgraded = self.second_library
         self.assertIn("voiceover-review", {name for name, _, _, _ in upgraded.list("global")})
-        self.assertEqual(upgraded.get("pdf-review").body, "Keep it")
-        self.assertEqual(upgraded.get("screenshot-review").body, "Old edits")
+        self.assertEqual(upgraded.get("pdf-review").body.strip(), "Keep it")
+        self.assertEqual(upgraded.get("screenshot-review").body.strip(), "Old edits")
         with self.assertRaisesRegex(ValueError, "video-review"):
             upgraded.get("video-review")
-        with closing(sqlite3.connect(library.path("global"))) as db:
-            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='preset_history'").fetchone())
+        self.assertEqual(previous.read_bytes(), old_data)
+        self.assertEqual((self.profile / "pdf-review" / "assets" / "reference.txt").read_bytes(), b"Notes")
 
-        self.assertEqual([asset.mime for asset in upgraded.get("voiceover-review").assets], ["text/plain", "audio/wav"])
+        self.assertEqual({asset.mime for asset in upgraded.get("voiceover-review").assets}, {"text/plain", "audio/wav"})
         upgraded.delete("voiceover-review", "global")
         refreshed = SkillLibrary(self.first, self.profile)
         for name in ("video-review", "voiceover-review"):
             with self.assertRaisesRegex(ValueError, name):
                 refreshed.get(name)
-        self.assertEqual(refreshed.get("pdf-review").body, "Keep it")
+        self.assertEqual(refreshed.get("pdf-review").body.strip(), "Keep it")
         self.assertEqual(refreshed.get("spreadsheet-review").assets[0].name, "spreadsheet-sample.txt")
 
     def test_new_presets_match_and_attach_reference_media(self):
@@ -96,13 +102,18 @@ class SkillTests(unittest.TestCase):
         for asset in self.first_library.get("walkthrough-review").assets:
             (assets / asset.name).write_bytes(asset.data)
         (assets / "notes.md").write_text("Convenient criteria", encoding="utf-8")
+        (source / "scripts").mkdir()
+        (source / "scripts" / "review.py").write_text("print('review')\n", encoding="utf-8")
         self.first_library.add(import_skill(source), "global")
         self.assertEqual(self.second_library.get("demo-skill").description, "Review a recording using examples.")
-        prompt, context, media = prepare_task(self.second_library, "请检查演示。")
+        self.assertTrue((self.profile / "demo-skill" / "scripts" / "review.py").is_file())
+        prompt, context, media, reference = prepare_task(self.second_library, "请检查演示。")
         self.assertEqual(prompt, "请检查演示。")
-        self.assertIn("Convenient criteria", context)
-        self.assertEqual({asset.mime for _, asset in media}, {"image/png", "audio/wav", "video/mp4"})
-        self.assertEqual(prepare_task(self.second_library, "检查演示", auto=False), ("检查演示", "", ()))
+        self.assertEqual(reference, "global:demo-skill")
+        self.assertIn("assets/notes.md", context)
+        self.assertNotIn("Convenient criteria", context)
+        self.assertEqual(media, ())
+        self.assertEqual(prepare_task(self.second_library, "检查演示", auto=False), ("检查演示", "", (), None))
         self.assertEqual(prepare_task(self.second_library, "$global:demo-skill Review it.")[0], "Review it.")
         notices = []
         self.assertFalse(prepare_task(self.second_library, "检查演示和截图评审", notice=notices.append)[1])
@@ -130,7 +141,11 @@ class SkillTests(unittest.TestCase):
 
     def test_cli_wire_payload_resumes_media_then_does_not_resend_it_on_new_turn(self):
         requests = []
-        replies = iter([APIError("interrupted"), completion("[final_answer]\nDone"), completion("[final_answer]\nDone")])
+        media_names = ["interface-reference.png", "calibration.wav", "clip-reference.mp4"]
+        calls = [{"id": f"read-{index}", "type": "function", "function": {"name": "read_skill_resource",
+                  "arguments": json.dumps({"path": f"assets/{name}"})}} for index, name in enumerate(media_names)]
+        replies = iter([completion(None, calls), APIError("interrupted"), completion("[final_answer]\nDone"),
+                        completion("[final_answer]\nDone")])
         asset = self.first_library.get("screenshot-review").assets[0]
         incoming = self.first / "current.png"
         incoming.write_bytes(asset.data)
@@ -150,17 +165,21 @@ class SkillTests(unittest.TestCase):
             incoming.unlink()
             with patch("sys.stdin", io.StringIO("/continue\nNext independent task.\n/quit\n")):
                 self.assertEqual(main([*args, "--resume"]), 0)
+        self.assertIn("使用 Skill：global:walkthrough-review", logs.getvalue())
+        self.assertIn("任务附件：current.png", logs.getvalue())
+        self.assertNotIn("Skill 自带资源", logs.getvalue())
         first = next(message["content"] for message in requests[0]["messages"] if isinstance(message["content"], list))
-        second = next(message["content"] for message in requests[1]["messages"] if isinstance(message["content"], list))
-        self.assertEqual(first, second)
-        self.assertEqual([part["type"] for part in first if part["type"] != "text"],
-                         ["image_url", "image_url", "input_audio", "video_url"])
+        self.assertEqual([part["type"] for part in first if part["type"] != "text"], ["image_url"])
+        second = requests[1]["messages"][-1]["content"]
+        self.assertEqual(second, requests[2]["messages"][-1]["content"])
+        self.assertEqual([part["type"] for part in second if part["type"] != "text"], ["image_url", "input_audio", "video_url"])
         self.assertEqual(base64.b64decode(first[2]["image_url"]["url"].split(",", 1)[1]), asset.data)
-        self.assertTrue(all(isinstance(message.get("content"), (str, type(None))) for message in requests[2]["messages"]))
+        self.assertTrue(all(isinstance(message.get("content"), (str, type(None))) for message in requests[3]["messages"]))
         session = Session(self.first, "openai", "test-media", save=False)
         self.addCleanup(session.close)
         session.load("latest")
-        self.assertEqual(len(session.messages[0]["skill_media"]), 4)
+        self.assertEqual(len(session.messages[0]["skill_media"]), 1)
+        self.assertEqual(sum("resource_media" in message for message in session.messages), 3)
         self.assertTrue((session.directory / (session.data["id"] + ".media")).is_dir())
 
     def test_chat_attach_auto_matching_and_no_save(self):
@@ -174,6 +193,53 @@ class SkillTests(unittest.TestCase):
             result = main(["-C", str(self.first), "--plain", "--no-save", "--provider", "openai"])
         self.assertEqual(result, 0)
         parts = complete.call_args.args[0][-1]["content"]
-        self.assertEqual([p["type"] for p in parts].count("input_audio"), 2)
+        self.assertEqual([p["type"] for p in parts].count("input_audio"), 1)
         self.assertIn("audio-transcript", parts[0]["text"])
         self.assertFalse((self.first / ".miniagent").exists())
+
+    def test_deepseek_media_reaches_endpoint_before_modality_error(self):
+        files = []
+        for asset in self.first_library.get("walkthrough-review").assets:
+            (self.first / asset.name).write_bytes(asset.data)
+            files.extend(["--attach", asset.name])
+        for base_url, protocol, expected in (
+                ("https://api.deepseek.com", "input", {"input_image", "input_audio", "input_video"}),
+                ("https://api.deepseek.com/chat/completions", "messages", {"image_url", "input_audio", "video_url"})):
+            requests = []
+
+            def reject(client, messages, tools=None, **kwargs):
+                requests.append(client._payload(messages, tools, stream=True))
+                raise APIError("provider rejected the request", status=400)
+
+            logs = io.StringIO()
+            with self.subTest(protocol=protocol), redirect_stdout(logs), redirect_stderr(logs), \
+                    patch("miniagent.cli.load_api_key", return_value="dummy"), patch.object(ChatClient, "complete", reject):
+                self.assertEqual(main(["-C", str(self.first), "--plain", "--no-save", "--provider", "deepseek",
+                                       "--model", "deepseek-flash", "--base-url", base_url, *files, "-p", "Review."]), 1)
+                parts = requests[0][protocol][-1]["content"]
+                self.assertTrue(expected <= {part["type"] for part in parts})
+                self.assertIn("HTTP 400", logs.getvalue())
+
+    def test_discovers_copied_skill_using_only_yaml_header_and_reads_references_in_scope(self):
+        from miniagent.skill_files import read_resource
+
+        directory = self.first / ".agents" / "skills" / "project-notes"
+        directory.mkdir(parents=True)
+        instruction = directory / "SKILL.md"
+        header = ('---\nname: project-notes\ndescription: >-\n  Inspect project notes and review owners.\n'
+                  'metadata:\n  author: example-team\n---\n')
+        instruction.write_text(header + "x" * 65_000, encoding="utf-8")
+        self.assertEqual(self.first_library.list("workspace")[0][:2], ("project-notes", "Inspect project notes and review owners."))
+        self.assertEqual(self.first_library.match("Review project notes for owners"), [("project-notes", "workspace")])
+        with self.assertRaisesRegex(ValueError, "64 KB"):
+            self.first_library.get("project-notes", load_assets=False)
+        instruction.write_text(header + "Read references/notes.md as needed.", encoding="utf-8")
+        (directory / "references").mkdir()
+        (directory / "references" / "notes.md").write_text("The owner is Maya.", encoding="utf-8")
+        _, context, media, _ = prepare_task(self.first_library, "$project-notes Review.")
+        self.assertIn("references/notes.md", context)
+        self.assertNotIn("Maya", context)
+        self.assertEqual(media, ())
+        self.assertEqual(read_resource(directory, "references/notes.md").data, b"The owner is Maya.")
+        with self.assertRaises(ValueError):
+            read_resource(directory, "../other/SKILL.md")

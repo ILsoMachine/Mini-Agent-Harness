@@ -2,7 +2,7 @@
 
 [文档索引](README.md) · [仓库首页](../README.md) · [Agent 开发入口](../AGENTS.md)
 
-MiniAgent 面向日常编程，优先保证执行可靠性、响应速度和维护成本。当前使用同步的模型/工具调度循环，命令由进程管理器独立运行并可自动让出控制。Skill 目录使用标准库 SQLite。Python 3.10+，终端使用 `prompt-toolkit`，普通输出可使用 `--plain`。
+MiniAgent 面向日常编程，优先保证执行可靠性、响应速度和维护成本。当前使用同步的模型/工具调度循环，命令由进程管理器独立运行并可自动让出控制。Skill 按 Agent Skills 目录格式存放。Python 3.10+，终端使用 `prompt-toolkit`，普通输出可使用 `--plain`。
 
 仓库根目录放项目说明、安装配置、`tests/` 和 `docs/`；`miniagent/` 是同一个项目的 Python 源码包，支持 `python -m miniagent` 以及安装后的 `miniagent` 命令。实际被操作的项目由 `-C` 指定，它的 `AGENTS.md` 和 `.miniagent/sessions/` 都属于该目标目录，与程序安装位置无关。
 
@@ -19,7 +19,7 @@ MiniAgent 面向日常编程，优先保证执行可靠性、响应速度和维�
 | `miniagent/settings.py` | API 来源选择、OpenAI 兼容 API 地址和密钥保存选择 |
 | `miniagent/api.py` | 标准库 HTTP、SSE 组装、重试和协议完整性 |
 | `miniagent/context.py`、`instructions.md` | 运行环境和项目指令 |
-| `miniagent/skills.py`、`skill_cli.py`、`skill_turn.py`、`skill_media.py` | Skill 管理、SQLite 持久化、匹配和附件 |
+| `miniagent/skills.py`、`skill_files.py`、`skill_cli.py`、`skill_turn.py`、`skill_media.py` | Skill 目录、YAML 解析、匹配和按需读取素材 |
 | `miniagent/core.py` | 多轮执行、完成门槛、只读并行调度、上下文压缩 |
 | `miniagent/messages.py`、`budget.py` | 消息阶段与展示、256k 预算和结果分页 |
 | `miniagent/sessions.py` | JSONL 增量日志、原子 JSON 检查点、会话列表与恢复 |

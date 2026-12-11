@@ -2,6 +2,12 @@
 
 [文档索引](README.md) · [仓库首页](../README.md) · [Agent 开发入口](../AGENTS.md)
 
+## Agent Skills 目录与多模态端点（工作区）
+
+Windows / Python 3.12 的 65 项定向测试及 4 项 Web API 测试通过。覆盖直接复制 Skill 目录、YAML 发现、SQLite 单向迁移、按需读取参考和媒体、续跑，以及 DeepSeek 两种协议收到媒体后才报告端点拒绝。真实终端用例验证按 Tab 补全后能调用 Skill，并在工具调用后读取参考正文。
+
+构建实际便携包和 wheel，确认两者包含完整的 10 个 Skill 目录。解包后在 `python -S` 环境成功列出全部预制项。Windows 完整回归 325 项，跳过 3 项，安装器路径和进程换行的 3 个失败断言与此前基线一致。模型请求使用模拟响应，尚未调用真实 DeepSeek 端点。
+
 ## 10 个预制 Skill（2026-12-11，工作区）
 
 Windows / Python 3.12 的 16 项 CLI Skill 与发布构建测试、4 项 Web API 测试通过。覆盖旧全局库显示新增预制项，以及保留既有修改、已删除条目和同名自建 Skill。

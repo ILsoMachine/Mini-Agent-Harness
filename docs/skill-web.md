@@ -4,7 +4,7 @@
 
 Web 管理页可搜索全局库与工作区库，新建、导入、编辑和删除 Skill，并管理自带素材。支持预览图片、音频、视频和 UTF-8 文本。可从浏览器导入 `SKILL.md`，同时选中需要一并保存的素材文件。再次上传同名素材会替换原文件。
 
-视频预览使用浏览器的解码能力。随项目附带的 `miniagent/skill_assets/clip-reference.mp4` 使用 H.264。如果全局库已保存早期版本的同名示例，可上传新版替换它。无法预览的素材仍可下载。
+视频预览使用浏览器的解码能力。随项目附带的 `miniagent/bundled_skills/video-review/assets/clip-reference.mp4` 使用 H.264。无法预览的素材仍可下载。
 
 ## 启动
 
@@ -23,9 +23,9 @@ python -m apps.skill_web -C /path/to/workspace
 | --- | --- |
 | `apps/skill_web/static/` | H5、CSS 和原生 JavaScript，无需 Node 或前端构建流程 |
 | `apps/skill_web/server.py` | FastAPI 路由、上传校验和素材预览 |
-| `miniagent/` | CLI、Agent 运行时与共享的 SQLite Skill 库 |
+| `miniagent/` | CLI、Agent 运行时与共享的 Agent Skill 目录 |
 
-Web 和 CLI 可以独立启动，使用同一个工作区及系统账户时共享同一份 SQLite 数据。Web 支持同时查看全局和工作区中的同名条目，CLI 解析同名 Skill 时仍按工作区优先。CLI 更新后可以在管理页点击“刷新”。
+Web 和 CLI 可以独立启动，使用同一个工作区及系统账户时共享 `.agents/skills/` 和 `~/.agents/skills/`。Web 同时列出全局和工作区中的同名条目，CLI 解析同名 Skill 时按工作区优先。CLI 更新后可以在管理页点击“刷新”。
 
 页面管理 Skill 定义和素材。实际调用 Skill、附加本轮任务输入，以及发送模型请求，使用 [MiniAgent CLI](skills.md#对话中使用)。
 
@@ -39,7 +39,7 @@ Web 和 CLI 可以独立启动，使用同一个工作区及系统账户时共�
    ```
 
 2. 筛选「全局」，检查新库是否显示 10 项。搜索 `voiceover-review`，播放 WAV，再展开同一 Skill 的 TXT 脚本。
-3. 新建工作区 Skill `web-acceptance-demo`，填写描述、匹配短语和 Markdown 指令。添加仓库里的 `miniagent/skill_assets/slide-reference.png`，确认浏览器能预览，再编辑描述并刷新页面确认保存。
+3. 新建工作区 Skill `web-acceptance-demo`，填写描述、匹配短语和 Markdown 指令。添加仓库里的 `miniagent/bundled_skills/slide-review/assets/slide-reference.png`，确认浏览器能预览，再编辑描述并刷新页面确认保存。
 4. 在仓库根目录另开终端，执行 `python -m miniagent skills show workspace:web-acceptance-demo`，确认 CLI 看到同样的描述和附件。回到网页删除这个测试 Skill，再执行一次相同命令，应提示找不到；最后用 `Ctrl+C` 停止 Web 服务。
 
 ## 测试

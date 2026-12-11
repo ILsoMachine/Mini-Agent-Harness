@@ -1,6 +1,6 @@
 ﻿# MiniAgent
 
-面向本地和远程 SSH 的轻量终端编程 Agent。Python 3.10+，使用一个直接依赖 `prompt-toolkit` 提供终端交互；仅提供 DeepSeek API 和指定 URL + API key 的 GPT API 两种来源。
+面向本地和远程 SSH 的轻量终端编程 Agent。Python 3.10+，使用 `prompt-toolkit` 提供终端交互，使用 YAML 读取 Agent Skill 目录。支持 DeepSeek API 和自定义 OpenAI 兼容 API。
 
 定位是方便日常使用的编程工具，以可靠执行、工具调用效率和清晰交互为重点，参考 Codex 逐步完善核心功能。官方 DeepSeek 的 Flash 和 V4 Pro 使用 Responses，OpenAI 兼容来源使用 Chat Completions，两种协议共用工具执行逻辑。
 

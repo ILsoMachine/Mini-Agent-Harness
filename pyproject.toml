@@ -8,7 +8,7 @@ version = "0.3.14"
 description = "A lightweight, inspectable terminal coding agent"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["prompt-toolkit>=3.0.43,<4"]
+dependencies = ["prompt-toolkit>=3.0.43,<4", "ruamel.yaml==0.19.1"]
 
 [project.optional-dependencies]
 terminal = []
@@ -22,14 +22,9 @@ packages = ["miniagent"]
 [tool.setuptools.package-data]
 miniagent = [
   "instructions.md",
-  "skill_assets/calibration.wav",
-  "skill_assets/clip-reference.mp4",
-  "skill_assets/interface-reference.png",
-  "skill_assets/pdf-page-reference.png",
-  "skill_assets/handoff-draft.md",
-  "skill_assets/slide-reference.png",
-  "skill_assets/spreadsheet-sample.txt",
-  "skill_assets/image-brief-reference.png",
-  "skill_assets/voiceover-script.txt",
-  "skill_assets/voiceover-sample.wav",
+  "bundled_skills/*/SKILL.md",
+  "bundled_skills/*/LICENSE*",
+  "bundled_skills/*/assets/**/*",
+  "bundled_skills/*/references/**/*",
+  "bundled_skills/*/scripts/**/*",
 ]

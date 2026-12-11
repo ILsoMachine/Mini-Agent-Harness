@@ -4,6 +4,7 @@
 .env
 .env.*
 .miniagent/
+/.agents/skills/.miniagent-migrated
 .venv/
 build/
 dist/

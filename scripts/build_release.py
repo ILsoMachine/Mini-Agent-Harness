@@ -18,7 +18,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEPENDENCIES = {"prompt_toolkit": "3.0.53", "wcwidth": "0.9.1"}
+DEPENDENCIES = {"prompt_toolkit": "3.0.53", "wcwidth": "0.9.1", "ruamel_yaml": "0.19.1"}
 PYTHON_MIN = "3.10"
 MAX_WHEEL = 8 * 1024 * 1024
 MAX_UNPACKED = 32 * 1024 * 1024
@@ -93,6 +93,7 @@ def _wheel(name, version, wheel_dir):
 def _wheel_files(data, name, version):
     """Validate before unpacking; never extract a wheel onto the build machine."""
     dist_info = f"{name}-{version}.dist-info"
+    package = ("ruamel", "yaml") if name == "ruamel_yaml" else (name,)
     result = {}
     total = 0
     with zipfile.ZipFile(io.BytesIO(data)) as wheel:
@@ -106,7 +107,8 @@ def _wheel_files(data, name, version):
                     or "\\" in info.filename or ":" in info.filename
                     or any(ord(char) < 32 for char in info.filename)
                     or any(part in {".", "..", ""} for part in info.filename.rstrip("/").split("/"))
-                    or parts[0] not in {name, dist_info}):
+                    or (parts[0] != dist_info and parts[:len(package)] != package
+                        and not (info.is_dir() and package[:len(parts)] == parts))):
                 raise ValueError(f"Unsafe or unexpected wheel path: {info.filename}")
             mode = info.external_attr >> 16
             if mode and stat.S_IFMT(mode) not in {0, stat.S_IFREG, stat.S_IFDIR}:
@@ -119,7 +121,7 @@ def _wheel_files(data, name, version):
                 ".pyc", ".pyo", ".so", ".pyd", ".dll", ".dylib", ".exe", ".pth"
             }:
                 raise ValueError(f"Wheel contains nonportable code: {info.filename}")
-            if parts[0] == name and path.suffix not in {".py", ".pyi"} and path.name != "py.typed":
+            if parts[:len(package)] == package and path.suffix not in {".py", ".pyi"} and path.name != "py.typed":
                 raise ValueError(f"Unexpected dependency package file: {info.filename}")
             total += info.file_size
             if info.file_size > MAX_FILE or total > MAX_UNPACKED:
@@ -143,15 +145,17 @@ def _wheel_files(data, name, version):
 def _source_files():
     paths = [ROOT / "agent.py", ROOT / "miniagent" / "instructions.md", ROOT / "scripts" / "install.py"]
     paths.extend(sorted((ROOT / "miniagent").glob("*.py")))
-    assets = ROOT / "miniagent" / "skill_assets"
-    paths.extend(assets / name for name in (
-        "calibration.wav", "clip-reference.mp4", "interface-reference.png", "pdf-page-reference.png",
-        "handoff-draft.md", "slide-reference.png", "spreadsheet-sample.txt", "image-brief-reference.png",
-        "voiceover-script.txt", "voiceover-sample.wav",
-    ))
+    for skill in sorted((ROOT / "miniagent" / "bundled_skills").glob("*/SKILL.md")):
+        paths.append(skill)
+        paths.extend(sorted(skill.parent.glob("LICENSE*")))
+        for folder in ("assets", "references", "scripts"):
+            resource_root = skill.parent / folder
+            paths.extend(path for path in sorted(resource_root.rglob("*")) if path.is_file()
+                         and all(not part.startswith(".") and part != "__pycache__"
+                                 for part in path.relative_to(resource_root).parts))
     files = {}
     for path in paths:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_FILE:
+        if path.resolve() != path or not path.is_file() or path.stat().st_size > MAX_FILE:
             raise ValueError(f"Invalid release source: {path.name}")
         files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     return files

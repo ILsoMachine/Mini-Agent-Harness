@@ -1,11 +1,11 @@
-"""Terminal entry points for SQLite Skill management."""
+"""Terminal entry points for Agent Skill directories."""
 
 import argparse
 import shlex
 import sqlite3
 
 from .skill_media import read_asset
-from .skills import SCOPES, Skill, SkillLibrary, import_skill, read_markdown, skill_from_markdown
+from .skills import SCOPES, Skill, SkillLibrary, asset_metadata, import_skill, read_markdown, skill_from_markdown
 
 
 OPERATIONS = ("list", "show", "create", "import", "edit", "delete", "attach", "detach")
@@ -61,8 +61,9 @@ def manage(library, args, output, *, read_only=False, confirm=None):
         output("\n".join(f"{source}:{name}  {description}" for name, description, _, source in rows) or "没有 Skill。")
         return
     if operation == "show":
-        skill = library.get(args.name, args.scope)
-        assets = "\n".join(f"  {item.name} ({item.mime}, {len(item.data)} B)" for item in skill.assets) or "  无"
+        skill = library.get(args.name, args.scope, load_assets=False)
+        assets = "\n".join(f"  {item['name']} ({item['mime']}, {item['size']} B)"
+                           for item in asset_metadata(skill.directory)) or "  无"
         output(f"{skill.scope}:{skill.name}\n{skill.description}\n匹配短语：{'、'.join(skill.match) or '无'}"
                f"\n附件\n{assets}\n\n{skill.body}")
         return

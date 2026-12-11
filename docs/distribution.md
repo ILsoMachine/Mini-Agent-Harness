@@ -2,7 +2,7 @@
 
 [文档索引](README.md) · [仓库首页](../README.md) · [Agent 开发入口](../AGENTS.md)
 
-分发端和使用端均只要求 **Python 3.10+ 标准安装**。使用端无需 Git、pip、虚拟环境或编译器。发布包附带纯 Python 的 `prompt-toolkit`、`wcwidth` 及其许可证，保留完整终端交互。
+分发端和使用端均只要求 **Python 3.10+ 标准安装**。使用端无需 Git、pip、虚拟环境或编译器。发布包附带纯 Python 的 `prompt-toolkit`、`wcwidth`、`ruamel.yaml` 及其许可证，也包含 `miniagent/bundled_skills/` 中的预制 Skill 目录。
 
 
 ## 1. 启动分发服务
@@ -195,10 +195,11 @@ python3 scripts/build_release.py
 
 若 `dist/wheels/` 已有完整缓存，可直接按通常方式使用 `--build`，无需指定 `--wheel-dir`。后者用于明确指定外部 wheel 目录，不会联网下载或写入默认缓存。
 
-没有缓存且分发机器无外网时，预先提供下面两份 wheel：
+没有缓存且分发机器无外网时，预先提供下面三份 wheel：
 
 - `prompt_toolkit-3.0.53-py3-none-any.whl`
 - `wcwidth-0.9.1-py3-none-any.whl`
+- `ruamel_yaml-0.19.1-py3-none-any.whl`
 
 ```bash
 python3 scripts/distribute.py --build --wheel-dir /path/to/wheels --bind 0.0.0.0

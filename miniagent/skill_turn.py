@@ -5,7 +5,7 @@ import re
 import sqlite3
 
 from .skill_media import MAX_ASSETS, check_asset_budget, read_asset
-from .skills import NAME
+from .skills import NAME, list_resources
 
 
 EXPLICIT = re.compile(r"^\s*\$((?:(?:workspace|global):)?" + NAME + r")(?=\s|$)")
@@ -30,30 +30,36 @@ def prepare_task(library, prompt, skill_name=None, paths=(), *, auto=True, notic
             skill_name = f"{scope}:{name}"
         elif matches and notice:
             notice("匹配到多个 Skill，请用 $名称 显式选择：" + "、".join(name for name, _ in matches))
-    skill = library.get(skill_name) if skill_name else None
+    skill = library.get(skill_name, load_assets=False) if skill_name else None
     if not prompt and skill is None:
         raise ValueError("请输入任务或选择 Skill。")
 
-    library_assets = skill.assets if skill else ()
-    if len(paths) + len(library_assets) > MAX_ASSETS:
+    if len(paths) > MAX_ASSETS:
         raise ValueError("每个任务最多 8 个附件。")
     task_assets = []
     for path in paths:
         task_assets.append(read_asset(library.workspace / Path(path).expanduser()))
-        check_asset_budget([*task_assets, *library_assets])
+        check_asset_budget(task_assets)
     assets = [("任务附件", asset) for asset in task_assets]
     details = []
+    reference = None
     if skill:
-        details.append(f"[所选 Skill {skill.scope}:{skill.name}]\n{skill.body}\n[Skill 正文结束]")
-        assets.extend(("Skill 自带资源", asset) for asset in skill.assets)
+        reference = f"{skill.scope}:{skill.name}"
+        details.append(f"[所选 Skill {reference}]\n{skill.body}\n[Skill 正文结束]")
+        resources = list_resources(skill.directory)
+        if resources:
+            details.append("Skill resources (paths relative to the Skill directory):\n" + "\n".join(resources) +
+                           "\nUse read_skill_resource only for files needed for the task. "
+                           f"If the task calls for running a script, use run_command with its absolute path under {skill.directory.resolve()}.")
         if notice:
-            notice(f"使用 Skill：{skill.scope}:{skill.name}")
+            notice(f"使用 Skill：{reference}")
+    if notice:
+        for asset in task_assets:
+            notice(f"任务附件：{asset.name} ({asset.mime})")
     media = []
     for source, asset in assets:
-        if notice:
-            notice(f"{source}：{asset.name} ({asset.mime})")
         if asset.mime.startswith("text/"):
             details.append(f"[{source} {asset.name}]\n{asset.data.decode('utf-8-sig')}\n[文本资源结束]")
         else:
             media.append((f"{source}：{asset.name}", asset))
-    return prompt or "请按所选 Skill 处理本轮输入。", "\n\n".join(details), tuple(media)
+    return prompt or "请按所选 Skill 处理本轮输入。", "\n\n".join(details), tuple(media), reference
