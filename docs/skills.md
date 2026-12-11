@@ -2,6 +2,8 @@
 
 [文档索引](README.md) · [仓库首页](../README.md) · [使用指南](usage.md)
 
+也可使用 [Web Skill 管理页](skill-web.md) 管理同一套库并预览附件。
+
 ## 两级 Skill 库
 
 工作区 Skill 保存在 `-C` 指定目录的 `.miniagent/skills.sqlite3`，供该工作区使用。全局库位于 [MiniAgent 用户配置目录](usage.md#用户配置与密钥) 下的 `skills.sqlite3`，同一个系统账号启动的工作区都能访问。工作区条目优先。用 `global:名称` 或 `workspace:名称` 可直接指定范围。管理命令默认列出当前有效条目，写操作默认用工作区库。

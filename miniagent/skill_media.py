@@ -32,8 +32,16 @@ def read_asset(path):
     limit = MAX_TEXT_ASSET if mime.startswith("text/") else MAX_MEDIA_BYTES
     with path.open("rb") as stream:
         data = stream.read(limit + 1)
+    return asset_from_bytes(path.name, data)
+
+
+def asset_from_bytes(name, data):
+    mime = FORMATS.get(Path(name).suffix.lower())
+    if mime is None:
+        raise ValueError(f"不支持的附件格式：{name}")
+    limit = MAX_TEXT_ASSET if mime.startswith("text/") else MAX_MEDIA_BYTES
     if not data or len(data) > limit:
-        raise ValueError(f"附件为空或超过 {limit} 字节：{path.name}")
+        raise ValueError(f"附件为空或超过 {limit} 字节：{name}")
     if mime.startswith("text/"):
         data.decode("utf-8-sig")
     else:
@@ -48,8 +56,8 @@ def read_asset(path):
             "video/webm": header.startswith(b"\x1a\x45\xdf\xa3"),
         }
         if not valid[mime]:
-            raise ValueError(f"附件内容与扩展名不符：{path.name}")
-    return Asset(path.name, mime, data)
+            raise ValueError(f"附件内容与扩展名不符：{name}")
+    return Asset(name, mime, data)
 
 
 def check_asset_budget(assets):

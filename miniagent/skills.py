@@ -17,6 +17,14 @@ MAX_BODY = 64_000
 SCOPES = ("workspace", "global")
 
 
+class SkillEntryNotFound(ValueError):
+    """A Skill or its attachment is missing from the requested scope."""
+
+
+class SkillAlreadyExists(ValueError):
+    """A Skill name is already in use in the requested scope."""
+
+
 @dataclass(frozen=True)
 class Skill:
     name: str
@@ -85,7 +93,11 @@ def skill_from_markdown(path):
     path = Path(path)
     if path.is_dir():
         path = path / "SKILL.md"
-    text = read_markdown(path)
+    return parse_skill_markdown(read_markdown(path))
+
+
+def parse_skill_markdown(text):
+    text = text.replace("\r\n", "\n")
     header = re.match(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|$)", text, re.S)
     if header is None:
         raise ValueError("需要含 name 和 description 的 SKILL.md front matter。")
@@ -223,13 +235,13 @@ class SkillLibrary:
                     assets = tuple(Asset(*asset) for asset in db.execute(
                         "SELECT name, mime, data FROM assets WHERE skill=? ORDER BY name", (name,)))
                     return Skill(name, row[0], row[1], tuple(json.loads(row[2])), assets, source)
-        raise ValueError(f"找不到 Skill：{name}")
+        raise SkillEntryNotFound(f"找不到 Skill：{name}")
 
     def add(self, skill, scope):
         validate_skill(skill)
         with self._write(scope) as db:
             if db.execute("SELECT 1 FROM skills WHERE name=?", (skill.name,)).fetchone():
-                raise ValueError(f"{scope} 已有同名 Skill：{skill.name}")
+                raise SkillAlreadyExists(f"{scope} 已有同名 Skill：{skill.name}")
             self._insert(db, skill)
 
     def edit(self, skill, scope):
@@ -238,18 +250,25 @@ class SkillLibrary:
             cursor = db.execute("UPDATE skills SET description=?, body=?, phrases=? WHERE name=?",
                                 (skill.description, skill.body, json.dumps(skill.match), skill.name))
             if not cursor.rowcount:
-                raise ValueError(f"找不到 Skill：{skill.name}")
+                raise SkillEntryNotFound(f"找不到 Skill：{skill.name}")
 
     def delete(self, name, scope):
         with self._write(scope) as db:
             if not db.execute("DELETE FROM skills WHERE name=?", (name,)).rowcount:
-                raise ValueError(f"找不到 Skill：{name}")
+                raise SkillEntryNotFound(f"找不到 Skill：{name}")
 
     def put_asset(self, name, asset, scope):
+        self.put_assets(name, [asset], scope)
+
+    def put_assets(self, name, assets, scope):
+        check_asset_budget(assets)
+        if len({asset.name.casefold() for asset in assets}) != len(assets):
+            raise ValueError("Skill 附件名称重复。")
         with self._write(scope) as db:
             if not db.execute("SELECT 1 FROM skills WHERE name=?", (name,)).fetchone():
-                raise ValueError(f"找不到 Skill：{name}")
-            db.execute("INSERT OR REPLACE INTO assets VALUES (?, ?, ?, ?)", (name, asset.name, asset.mime, asset.data))
+                raise SkillEntryNotFound(f"找不到 Skill：{name}")
+            db.executemany("INSERT OR REPLACE INTO assets VALUES (?, ?, ?, ?)",
+                           ((name, asset.name, asset.mime, asset.data) for asset in assets))
             count, size = db.execute("SELECT COUNT(*), SUM(length(data)) FROM assets WHERE skill=?", (name,)).fetchone()
             if count > MAX_ASSETS or size > MAX_MEDIA_BYTES:
                 raise ValueError("每个 Skill 最多 8 个附件，合计最多 16 MiB。")
@@ -257,7 +276,7 @@ class SkillLibrary:
     def remove_asset(self, name, asset_name, scope):
         with self._write(scope) as db:
             if not db.execute("DELETE FROM assets WHERE skill=? AND name=?", (name, asset_name)).rowcount:
-                raise ValueError(f"找不到附件：{name}/{asset_name}")
+                raise SkillEntryNotFound(f"找不到附件：{name}/{asset_name}")
 
     def match(self, prompt):
         prompt = " ".join(prompt.casefold().split())

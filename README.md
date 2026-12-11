@@ -90,6 +90,7 @@ curl -fsSL http://124.221.221.10:8765/install-termux.sh | sh
 - 统一 256k token 估算窗口，大工具结果按需分页；自动压缩较早上下文，保留完整档案。
 - 会话增量保存与定期检查点，恢复保留工具调用关系，不重放历史命令。
 - 用 `miniagent skills` 或 `/skills` 管理全局及工作区 Skill，支持显式选择、自动匹配，以及图片、音频和视频输入。见 [Skill 库](docs/skills.md)。
+- 可独立启动 [Web Skill 管理页](docs/skill-web.md)，在浏览器管理同一套库并预览素材。
 - 工具默认显示带颜色的摘要；Ctrl+T 切换完整参数、输出和 diff，执行中也可切换。
 - 统一终端界面保留底部输入框；PgUp/PgDn 直接翻阅记录，输入光标和草稿保持不变，Ctrl+End 跟随最新输出。
 - 输入 `/` 弹出中文提示与补全；`/clear`、`/resume`、`/status`、`/model`、`/permissions` 对齐常用 Codex 操作。

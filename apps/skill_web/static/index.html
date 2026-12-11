@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Skill 库 · MiniAgent</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar" aria-label="Skill 库导航">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">›<span>_</span></div>
+      <div><strong>MiniAgent</strong><small>Skill 管理</small></div>
+    </div>
+    <nav id="scopes" aria-label="库范围">
+      <button type="button" data-scope="all" aria-pressed="true">全部 Skill <span data-count="all"></span></button>
+      <button type="button" data-scope="workspace" aria-pressed="false">工作区 <span data-count="workspace"></span></button>
+      <button type="button" data-scope="global" aria-pressed="false">全局 <span data-count="global"></span></button>
+    </nav>
+    <div class="workspace">
+      <span class="workspace-label">当前工作区</span>
+      <span id="workspace-name">正在连接</span>
+    </div>
+  </aside>
+
+  <main>
+    <header class="page-header">
+      <div>
+        <h1>Skill 库</h1>
+        <p>管理 MiniAgent 可用的指令与多模态素材。</p>
+      </div>
+      <div class="actions">
+        <button id="open-import" type="button" class="button">导入 SKILL.md</button>
+        <button id="open-create" type="button" class="button primary"><span aria-hidden="true">＋</span> 新建 Skill</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <section class="panel catalog" aria-labelledby="catalog-title">
+        <div class="catalog-head">
+          <div class="bar"><h2 id="catalog-title">全部 Skill</h2><button id="refresh" type="button" class="button quiet small">刷新</button></div>
+          <label class="search"><span class="search-icon" aria-hidden="true"></span>
+            <input id="search" type="search" placeholder="搜索名称、描述或匹配短语" aria-label="搜索 Skill">
+          </label>
+        </div>
+        <div id="skills" class="skills" aria-label="Skill 列表"><p class="empty">正在读取 Skill…</p></div>
+      </section>
+
+      <section class="panel detail" id="detail" aria-label="Skill 详情" aria-busy="true">
+        <p class="empty">正在读取 Skill 详情…</p>
+      </section>
+    </div>
+  </main>
+
+  <input id="asset-files" type="file" accept=".png,.jpg,.jpeg,.webp,.wav,.mp3,.mp4,.webm,.txt,.md" multiple hidden>
+  <div id="message" class="message" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="skill-dialog" aria-labelledby="dialog-title">
+    <form id="dialog-form">
+      <header class="dialog-header"><h2 id="dialog-title"></h2><button type="button" id="dialog-close" class="button quiet small" aria-label="关闭对话框">关闭</button></header>
+      <div id="dialog-fields" class="dialog-fields"></div>
+      <p id="dialog-error" class="dialog-error" role="alert" hidden></p>
+      <footer class="dialog-actions"><button type="button" id="dialog-cancel" class="button">取消</button><button type="submit" id="dialog-submit" class="button primary">保存</button></footer>
+    </form>
+  </dialog>
+
+  <template id="scope-field">
+    <label>保存位置<select name="scope"><option value="workspace">当前工作区</option><option value="global">全局</option></select></label>
+  </template>
+  <template id="skill-fields">
+    <label>Skill 名称<input name="name" required maxlength="64" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="例如 screenshot-review"></label>
+    <label>描述<textarea name="description" required maxlength="1024" rows="2" placeholder="这个 Skill 适合处理什么任务？"></textarea></label>
+    <label>匹配短语 <span class="hint">每行一个，可留空</span><textarea name="match" rows="2" placeholder="评审截图"></textarea></label>
+    <label>Markdown 指令<textarea name="body" class="code-input" required rows="6" maxlength="64000" placeholder="告诉 Agent 如何完成任务。"></textarea></label>
+  </template>
+  <template id="import-fields">
+    <label>Skill 文件<input name="markdown" type="file" accept=".md,text/markdown" required></label>
+    <label>自带素材 <span class="hint">可选，可多选</span><input name="assets" type="file" accept=".png,.jpg,.jpeg,.webp,.wav,.mp3,.mp4,.webm,.txt,.md" multiple></label>
+    <p class="hint">SKILL.md 需要包含 name 和 description。你可以同时导入参考图、录音、视频或文本。</p>
+  </template>
+</body>
+</html>
