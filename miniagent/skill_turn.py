@@ -48,9 +48,10 @@ def prepare_task(library, prompt, skill_name=None, paths=(), *, auto=True, notic
         details.append(f"[所选 Skill {reference}]\n{skill.body}\n[Skill 正文结束]")
         resources = list_resources(skill.directory)
         if resources:
-            details.append("Skill resources (paths relative to the Skill directory):\n" + "\n".join(resources) +
-                           "\nUse read_skill_resource only for files needed for the task. "
-                           f"If the task calls for running a script, use run_command with its absolute path under {skill.directory.resolve()}.")
+            details.append(f"Skill directory: {skill.directory}\nSkill resources (relative to this directory):\n"
+                           + "\n".join(resources) +
+                           "\nPass the listed paths directly to read_skill_resource as needed. "
+                           "Do not look for them in the workspace. For scripts use run_command with the absolute script path if permitted.")
         if notice:
             notice(f"使用 Skill：{reference}")
     if notice:

@@ -61,6 +61,8 @@ def _heading(record):
     if record.streaming and not args:
         return _short(name), "", ""
     if name == "read_file":
+        if result.get("mime"):
+            return "Read", _short(path), " · " + result["mime"]
         title = ""
         if record.result is not None and result.get("ok"):
             lines = str(result.get("content", "")).splitlines()

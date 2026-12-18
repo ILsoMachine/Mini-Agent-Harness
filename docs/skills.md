@@ -57,6 +57,8 @@ metadata:
 
 `name` 和 `description` 是必填项。可用 `metadata.miniagent-match` 声明 MiniAgent 的匹配短语，用 `|` 分隔。发现阶段读取 YAML，选中后加载 Markdown 正文和资源文件名。模型需要某个参考文档或素材时调用 `read_skill_resource`，路径相对于 Skill 目录。需要运行脚本时走现有的 `run_command` 权限流程。
 
+即使通过 `-C` 选择了仓库以外的工作区，模型仍可在只读模式下访问本轮选中的预制或全局 Skill。例如选中 `global:walkthrough-review` 后，直接向 `read_skill_resource` 传入 `assets/clip-reference.mp4` 即可，无需将素材复制到工作区。也可以传入当前 Skill 内的绝对路径。此权限只在该 Skill 生效时可用，不包括全局库中的其他目录，也不扩大写入权限。
+
 ## 对话中使用
 
 ```text

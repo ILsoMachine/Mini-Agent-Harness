@@ -20,6 +20,7 @@ from typing import Any, Callable
 
 from .locks import acquire_lock
 from .skill_files import read_resource
+from .skill_media import FORMATS
 from .tool_errors import ToolError, tool_failure
 
 
@@ -86,13 +87,13 @@ SCHEMAS = [
              "files_only": {"type": "boolean", "description": "Return unique files, not line matches; offset counts files"},
              "offset": {"type": "integer", "minimum": 0},
              "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, []),
-    _schema("read_file", "Read line-numbered UTF-8 text. Continue with next_offset/next_column when truncated.",
-            {"path": _string("Workspace-relative file"),
+    _schema("read_file", "Read line-numbered UTF-8 text. Continue with next_offset/next_column when truncated. For active Skill media use read_skill_resource.",
+            {"path": _string("Workspace file or absolute path in the active Skill"),
              "offset": {"type": "integer", "minimum": 1, "description": "First line, default 1"},
              "limit": {"type": "integer", "minimum": 1, "maximum": 1000},
              "column": {"type": "integer", "minimum": 0, "description": "Character offset within first line; default 0"}}, ["path"]),
     _schema("read_skill_resource", "Read a needed reference, example or script from the active Skill. Images, audio and video are attached to the next model request.",
-            {"path": _string("File path relative to the active Skill, e.g. references/EXAMPLES.md")}, ["path"]),
+            {"path": _string("Path inside the active Skill, preferably relative, e.g. assets/clip-reference.mp4")}, ["path"]),
     _schema("list_symbols", "List Python classes and function definitions with line ranges. Use read_file for source.",
             {"path": _string("Python .py or .pyi file"),
              "offset": {"type": "integer", "minimum": 0},
@@ -234,6 +235,13 @@ class ToolRegistry:
     def _read_skill_resource(self, path: str):
         if self.skill_directory is None:
             raise ToolError("No Skill is active for this task.", "NOT_FOUND")
+        # Normalize absolute and relative spellings to the same attachment label.
+        raw = Path(path).expanduser() if path.startswith(("~/", "~\\")) else Path(path)
+        candidate = self.skill_directory / raw
+        if not candidate.is_relative_to(self.skill_directory):
+            raise ToolError("Resource is outside the active Skill.", "PATH_DENIED")
+        self._path(str(candidate), read=True)
+        path = candidate.relative_to(self.skill_directory).as_posix()
         asset = read_resource(self.skill_directory, path)
         result = {"ok": True, "path": path, "mime": asset.mime}
         if asset.mime.startswith("text/"):
@@ -324,17 +332,27 @@ class ToolRegistry:
             if isinstance(value, str) and len(value) > MAX_FILE_BYTES:
                 raise ToolError(f"{key} exceeds the {MAX_FILE_BYTES}-character limit.")
 
-    def _path(self, value: str, *, directory: bool = False) -> Path:
+    def _read_root(self, path: Path) -> Path:
+        # Only the directory bound by SkillLibrary for this turn, never its siblings.
+        if (self.skill_directory is not None and not path.is_relative_to(self.workspace)
+                and path.is_relative_to(self.skill_directory)):
+            return self.skill_directory
+        return self.workspace
+
+    def _path(self, value: str, *, directory: bool = False, read: bool = False) -> Path:
         if not value or "\x00" in value:
             raise ToolError("Path must be nonempty and contain no NUL characters.")
         raw = Path(value)
+        if read and self.skill_directory is not None and value.startswith(("~/", "~\\")):
+            raw = raw.expanduser()
         if ".." in raw.parts:
             raise ToolError("Parent traversal ('..') is not allowed.", "PATH_DENIED")
         candidate = raw if raw.is_absolute() else self.workspace / raw
+        root = self._read_root(candidate) if read else self.workspace
         try:
-            lexical = candidate.relative_to(self.workspace)
+            lexical = candidate.relative_to(root)
             resolved = candidate.resolve(strict=False)
-            relative = resolved.relative_to(self.workspace)
+            relative = resolved.relative_to(root)
         except (ValueError, RuntimeError) as exc:
             raise ToolError("Path is outside the workspace or traverses an invalid symlink.", "PATH_DENIED") from exc
         if _protected(lexical.parts) or _protected(relative.parts):
@@ -350,6 +368,8 @@ class ToolRegistry:
         return resolved
 
     def _relative(self, path: Path) -> str:
+        if not path.is_relative_to(self.workspace):
+            return path.as_posix()
         return path.relative_to(self.workspace).as_posix()
 
     def _read(self, path: Path) -> tuple[bytes, str]:
@@ -367,17 +387,21 @@ class ToolRegistry:
             raise ToolError(f"File exceeds {MAX_FILE_BYTES} bytes; use a bounded shell read.", "UNSUPPORTED_FILE")
         return data, _text(data)
 
+    def _skill_media(self, path: Path) -> bool:
+        return (self.skill_directory is not None and path.is_relative_to(self.skill_directory)
+                and not FORMATS.get(path.suffix.lower(), "text/plain").startswith("text/"))
+
     def _safe_entry(self, entry: Path) -> bool:
         return (not entry.is_symlink() and not _protected((entry.name,))
                 and entry.name.lower() not in IGNORED_DIRS
-                and (entry.is_dir() or entry.suffix.lower() not in BINARY_SUFFIXES))
+                and (entry.is_dir() or entry.suffix.lower() not in BINARY_SUFFIXES or self._skill_media(entry)))
 
     def _walk(self, base: Path, scan: _ScanState, directory_prefix: tuple[str, ...] = ()):
         """Discover files in name order within each directory."""
         from .config import user_directory
 
         protected_dir = user_directory().resolve()
-        workspace_depth = len(self.workspace.parts) if directory_prefix else 0
+        root_depth = len(self._read_root(base).parts) if directory_prefix else 0
         pending = [base]
         scanned = found = 0
         while pending:
@@ -414,10 +438,10 @@ class ToolRegistry:
                     if os.name == "nt" and (tag := item.stat(follow_symlinks=False).st_reparse_tag):
                         if tag & _REPARSE_NAME_SURROGATE:
                             continue
-                        entry = self._path(str(entry))
+                        entry = self._path(str(entry), read=True)
                     if item.is_dir(follow_symlinks=False):
                         if directory_prefix:
-                            parts = entry.parts[workspace_depth:]
+                            parts = entry.parts[root_depth:]
                             depth = min(len(parts), len(directory_prefix))
                             if parts[:depth] != directory_prefix[:depth]:
                                 continue
@@ -438,7 +462,7 @@ class ToolRegistry:
             pending.extend(reversed(directories))
 
     def _list_directory(self, path: str = ".", offset: int = 0, limit: int = 100) -> dict:
-        base = self._path(path, directory=True)
+        base = self._path(path, directory=True, read=True)
         entries = []
         scan_truncated = False
         with os.scandir(base) as iterator:
@@ -465,15 +489,16 @@ class ToolRegistry:
                 "scan_truncated": scan_truncated}
 
     def _find_files(self, pattern: str = "*", path: str = ".", offset: int = 0, limit: int = 100) -> dict:
-        base = self._path(path, directory=True)
+        base = self._path(path, directory=True, read=True)
+        root = self._read_root(base)
         files = []
         total = chars = 0
         scan = _ScanState()
         more = False
         for entry in self._walk(base, scan):
-            relative = self._relative(entry)
-            if not _glob_matches(relative, pattern):
+            if not _glob_matches(entry.relative_to(root).as_posix(), pattern):
                 continue
+            relative = self._relative(entry)
             total += 1
             if total <= offset:
                 continue
@@ -498,7 +523,8 @@ class ToolRegistry:
         terms = queries if queries is not None else [query]
         if any(not term or "\n" in term or "\r" in term for term in terms):
             raise ToolError("Search terms must be nonempty literal text on one line.")
-        base = self._path(path)
+        base = self._path(path, read=True)
+        root = self._read_root(base)
         if not base.exists():
             raise ToolError("Search path does not exist.", "NOT_FOUND")
         needles = set(terms if case_sensitive else (term.casefold() for term in terms))
@@ -513,8 +539,8 @@ class ToolRegistry:
             self._check_cancelled()
             relative = None
             if filter_paths:
-                relative = self._relative(entry)
-                if not _glob_matches(relative, include_glob) or (exclude_glob and _glob_matches(relative, exclude_glob)):
+                key = entry.relative_to(root).as_posix()
+                if not _glob_matches(key, include_glob) or (exclude_glob and _glob_matches(key, exclude_glob)):
                     continue
             try:
                 _, content = self._read(entry)
@@ -584,7 +610,9 @@ class ToolRegistry:
                 yield number, line
 
     def _read_file(self, path: str, offset: int = 1, limit: int = 200, column: int = 0) -> dict:
-        target = self._path(path)
+        target = self._path(path, read=True)
+        if self._skill_media(target):
+            return self._read_skill_resource(str(target))
         _, content = self._read(target)
         # Redact before paging so a key split across two pages cannot be reconstructed.
         content = self.redact(content)
@@ -617,7 +645,7 @@ class ToolRegistry:
                 "next_offset": index + 1, "next_column": next_column, "truncated": index < len(lines)}
 
     def _list_symbols(self, path: str, offset: int = 0, limit: int = 100) -> dict:
-        target = self._path(path)
+        target = self._path(path, read=True)
         if target.suffix.lower() not in {".py", ".pyi"}:
             raise ToolError("Symbol listing supports Python .py and .pyi files. Use search_text or read_file for this file.")
         _, source = self._read(target)

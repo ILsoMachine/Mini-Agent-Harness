@@ -12,7 +12,8 @@ def fixed_messages(workspace):
     shell = shell_description()
     environment = (
         f"Workspace: {workspace}\nOS: {platform.platform()}\nShell: {shell}\n"
-        "Paths for file tools and command cwd are relative to the workspace. "
+        "File paths and command cwd default to the workspace. The active Skill directory may be outside it. "
+        "Read its resources with read_skill_resource using Skill-relative paths, even in read-only mode. "
         "Shell commands are not sandboxed. Background jobs belong to this process only."
     )
     messages = [{"role": "system", "content": instructions + "\n\n" + environment}]
